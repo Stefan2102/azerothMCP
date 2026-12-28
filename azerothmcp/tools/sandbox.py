@@ -22,12 +22,15 @@ Allows Claude to write Python code that orchestrates multiple database queries,
 reducing context window pollution and round-trip latency.
 """
 
+import ast
 import json
 import time
 import re
-from typing import Any
+import sys
+from contextlib import contextmanager
+from types import SimpleNamespace
 
-from ..db import execute_query
+from ..db import READ_STATEMENTS, execute_query
 from ..config import LOG_TOOL_CALLS
 
 if LOG_TOOL_CALLS:
@@ -66,24 +69,32 @@ SAFE_BUILTINS = {
     "None": None,
 }
 
-# Forbidden patterns in code (security)
-FORBIDDEN_PATTERNS = [
-    r"__\w+__",  # Dunder methods
-    r"\bimport\b",  # Import statements
-    r"\bexec\b",  # Exec calls
-    r"\beval\b",  # Eval calls
-    r"\bopen\b",  # File operations
-    r"\bcompile\b",  # Code compilation
-    r"\bglobals\b",  # Global access
-    r"\blocals\b",  # Local access
-    r"\bgetattr\b",  # Attribute access
-    r"\bsetattr\b",  # Attribute modification
-    r"\bdelattr\b",  # Attribute deletion
-    r"\bvars\b",  # Variable access
-    r"\bdir\b",  # Directory listing
-    r"\btype\b",  # Type manipulation
-    r"\b__builtins__\b",  # Builtins access
-]
+# Attributes that lead from an allowed object to the interpreter's own namespaces.
+# str.format is on the list because it reads attributes named inside a string.
+FORBIDDEN_ATTRIBUTES = re.compile(r"_.*|(gi|cr|ag|tb|f)_(frame|code|back|next|globals|builtins|locals)|format|format_map|mro")
+
+
+TIME_LIMIT = 60  # seconds
+
+
+@contextmanager
+def time_limit(filename: str):
+    """Stop code that never ends. A thread cannot be stopped from outside, so the code checks itself."""
+    deadline = time.monotonic() + TIME_LIMIT
+
+    def check(frame, event, arg):
+        if frame.f_code.co_filename != filename:
+            return None
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"The code ran longer than {TIME_LIMIT} seconds")
+        return check
+
+    previous = sys.gettrace()
+    sys.settrace(check)
+    try:
+        yield
+    finally:
+        sys.settrace(previous)
 
 
 class QueryTracker:
@@ -102,39 +113,35 @@ class QueryTracker:
 
 def validate_code(code: str) -> tuple[bool, str]:
     """Validate code for safety before execution."""
-    for pattern in FORBIDDEN_PATTERNS:
-        if re.search(pattern, code):
-            return False, f"Forbidden pattern detected: {pattern}"
-
-    # Check for balanced brackets/parens
-    brackets = {"(": ")", "[": "]", "{": "}"}
-    stack = []
-    for char in code:
-        if char in brackets:
-            stack.append(brackets[char])
-        elif char in brackets.values():
-            if not stack or stack.pop() != char:
-                return False, "Unbalanced brackets"
-
-    if stack:
-        return False, "Unbalanced brackets"
+    # The parsed code shows the real names, however they are written in the text
+    for node in ast.walk(ast.parse(code)):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            return False, "import is not allowed"
+        attributes = []
+        if isinstance(node, ast.Attribute):
+            attributes = [node.attr]
+        elif isinstance(node, ast.MatchClass):  # "case dict(name=x)" reads the attribute, too
+            attributes = node.kwd_attrs
+        for attribute in attributes:
+            if FORBIDDEN_ATTRIBUTES.fullmatch(attribute):
+                return False, f"Forbidden attribute: {attribute} (use f-strings instead of str.format)"
+        # It would swallow the time limit
+        if isinstance(node, ast.ExceptHandler) and node.type is None:
+            return False, "'except:' is not allowed"
+        if isinstance(node, ast.Name) and node.id.startswith("__"):
+            return False, f"Forbidden name: {node.id}"
 
     return True, ""
 
 
 def validate_sql(sql: str) -> tuple[bool, str]:
     """Validate SQL query is read-only."""
-    sql_upper = sql.strip().upper()
+    if not sql.strip().upper().startswith(READ_STATEMENTS):
+        return False, "Only SELECT, SHOW, DESCRIBE, EXPLAIN and WITH queries are allowed"
 
-    # Only allow SELECT, SHOW, DESCRIBE
-    if not sql_upper.startswith(("SELECT", "SHOW", "DESCRIBE")):
-        return False, "Only SELECT, SHOW, and DESCRIBE queries are allowed"
-
-    # Block dangerous patterns even in SELECT
-    dangerous = ["INTO OUTFILE", "INTO DUMPFILE", "LOAD_FILE", "BENCHMARK", "SLEEP"]
-    for pattern in dangerous:
-        if pattern in sql_upper:
-            return False, f"Dangerous SQL pattern detected: {pattern}"
+    # Only calls: the words alone are part of creature and spell names
+    if match := re.search(r"\b(BENCHMARK|SLEEP)\s*\(", sql, re.IGNORECASE):
+        return False, f"{match[1].upper()} is not allowed"
 
     return True, ""
 
@@ -148,7 +155,7 @@ def create_sandbox_functions(tracker: QueryTracker) -> dict:
         if not valid:
             raise ValueError(error)
 
-        result = execute_query(sql, db, params)
+        result = execute_query(sql, db, params, read_only=True)
         tracker.track("raw_sql", {"db": db, "sql": sql[:100]}, len(result))
         return result
 
@@ -234,8 +241,8 @@ def create_sandbox_functions(tracker: QueryTracker) -> dict:
     def get_spawns(creature_entry: int, limit: int = 50) -> list:
         """Get creature spawn points."""
         result = execute_query(
-            """SELECT guid, id1, map, zoneId, areaId, position_x, position_y, position_z
-               FROM creature WHERE id1 = %s LIMIT %s""",
+            """SELECT guid, id, map, zoneId, areaId, position_x, position_y, position_z
+               FROM creature WHERE id = %s LIMIT %s""",
             "world", (creature_entry, limit)
         )
         tracker.track("get_spawns", {"creature_entry": creature_entry}, len(result))
@@ -361,12 +368,14 @@ def register_sandbox_tools(mcp):
             sandbox_globals = {
                 "__builtins__": SAFE_BUILTINS,
                 "result": None,
-                "json": json,
+                # Not the module itself: its imports lead to the operating system
+                "json": SimpleNamespace(dumps=json.dumps, loads=json.loads),
                 **sandbox_funcs,
             }
 
             # Execute the code
-            exec(python_code, sandbox_globals)
+            with time_limit("<sandbox>"):
+                exec(compile(python_code, "<sandbox>", "exec"), sandbox_globals)
 
             # Get result
             result = sandbox_globals.get("result")
@@ -380,7 +389,7 @@ def register_sandbox_tools(mcp):
                 "result": result,
                 "queries_executed": len(tracker.queries),
                 "query_details": tracker.queries,
-            }, indent=2, default=str)
+            }, default=str)
 
         except SyntaxError as e:
             error = f"Syntax error: {e}"
@@ -455,4 +464,4 @@ def register_sandbox_tools(mcp):
                 "description": "Get gossip menu options",
             },
         }
-        return json.dumps(functions, indent=2)
+        return json.dumps(functions)

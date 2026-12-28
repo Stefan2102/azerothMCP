@@ -22,20 +22,27 @@ Authorization header:  Authorization: Bearer <api_key>
 """
 
 import hmac
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
+from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 
 
-class ApiKeyMiddleware(BaseHTTPMiddleware):
-    """Starlette middleware that enforces a static API key on every request."""
+class ApiKeyMiddleware:
+    """ASGI middleware that enforces a static API key on every request.
+
+    It hands the connection over untouched: wrapping the response would break
+    the event stream, which stays open until the client disconnects.
+    """
 
     def __init__(self, app, api_key: str) -> None:
-        super().__init__(app)
-        self._api_key = api_key
+        self._app = app
+        self._api_key = api_key.encode()
 
-    async def dispatch(self, request: Request, call_next):
-        auth_header = request.headers.get("Authorization", "")
+    async def __call__(self, scope, receive, send) -> None:
+        rejection = self._reject(scope) if scope["type"] == "http" else None
+        await (rejection or self._app)(scope, receive, send)
+
+    def _reject(self, scope) -> JSONResponse | None:
+        auth_header = Headers(scope=scope).get("Authorization", "")
         if not auth_header.startswith("Bearer "):
             return JSONResponse(
                 {"error": "Unauthorized", "detail": "Missing or invalid Authorization header. Use: Authorization: Bearer <api_key>"},
@@ -44,10 +51,9 @@ class ApiKeyMiddleware(BaseHTTPMiddleware):
             )
 
         provided_key = auth_header[len("Bearer "):]
-        if not hmac.compare_digest(provided_key, self._api_key):
+        if not hmac.compare_digest(provided_key.encode(), self._api_key):
             return JSONResponse(
                 {"error": "Forbidden", "detail": "Invalid API key."},
                 status_code=403,
             )
-
-        return await call_next(request)
+        return None

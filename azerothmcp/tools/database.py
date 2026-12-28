@@ -16,22 +16,22 @@ def register_database_tools(mcp):
     """Register database-related tools."""
 
     @mcp.tool()
-    def query_database(query: str, database: str = "world") -> str:
-        """Execute SQL query on AzerothCore database (world/characters/auth)."""
+    def query_database(query: str, database: str = "world", max_rows: int = 100) -> str:
+        """Execute SQL query on AzerothCore database (world/characters/auth). Shows the first max_rows rows."""
         start_time = time.time()
         error = None
         result = None
         try:
-            results = execute_query(query, database)
-            # Limit results to prevent huge responses
-            if len(results) > 100:
+            max_rows = max(1, max_rows)
+            # One row more than shown tells whether there are more
+            results = execute_query(query, database, max_rows=max_rows + 1)
+            if len(results) > max_rows:
                 result = json.dumps({
-                    "warning": f"Query returned {len(results)} rows, showing first 100",
-                    "results": results[:100],
-                    "total_count": len(results)
-                }, indent=2, default=str)
+                    "warning": f"Only the first {max_rows} rows are shown. Use LIMIT/OFFSET or max_rows for more, COUNT(*) for the total.",
+                    "results": results[:max_rows]
+                }, default=str)
             else:
-                result = json.dumps(results, indent=2, default=str)
+                result = json.dumps(results, default=str)
             return result
         except Exception as e:
             error_str = str(e)
@@ -67,7 +67,7 @@ def register_database_tools(mcp):
         result = None
         try:
             results = execute_query(f"DESCRIBE `{table_name}`", database)
-            result = json.dumps(results, indent=2)
+            result = json.dumps(results, default=str)
             return result
         except Exception as e:
             error = str(e)
@@ -86,19 +86,19 @@ def register_database_tools(mcp):
 
     @mcp.tool()
     def list_tables(database: str = "world", filter_pattern: str = None) -> str:
-        """List all tables in a database with optional filtering."""
+        """List all tables in a database, optionally only names that contain filter_pattern (% and _ are wildcards)."""
         start_time = time.time()
         error = None
         result = None
         try:
             if filter_pattern:
-                results = execute_query("SHOW TABLES LIKE %s", database, (filter_pattern,))
+                results = execute_query("SHOW TABLES LIKE %s", database, (f"%{filter_pattern}%",))
             else:
                 results = execute_query("SHOW TABLES", database)
 
             # Extract table names from result dicts
             tables = [list(row.values())[0] for row in results]
-            result = json.dumps(tables, indent=2)
+            result = json.dumps(tables)
             return result
         except Exception as e:
             error = str(e)

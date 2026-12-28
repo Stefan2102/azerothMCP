@@ -177,11 +177,14 @@ SOURCE_TYPES = {
         "condition_targets": {0: "Player"}
     },
     20: {
-        "name": "CONDITION_SOURCE_TYPE_UNUSED_20",
-        "description": "Unused",
-        "source_group": "N/A",
-        "source_entry": "N/A",
-        "condition_targets": {}
+        "name": "CONDITION_SOURCE_TYPE_GOSSIP_HELLO",
+        "description": "Condition for opening gossip with a creature",
+        "source_group": "Always 0",
+        "source_entry": "creature_template.entry",
+        "condition_targets": {
+            0: "Player opening gossip",
+            1: "Creature"
+        }
     },
     21: {
         "name": "CONDITION_SOURCE_TYPE_VEHICLE_SPELL",
@@ -221,6 +224,27 @@ SOURCE_TYPES = {
             1: "ActionTarget"
         }
     },
+    25: {
+        "name": "CONDITION_SOURCE_TYPE_TERRAIN_SWAP",
+        "description": "Not for 3.3.5a",
+        "source_group": "N/A",
+        "source_entry": "N/A",
+        "condition_targets": {}
+    },
+    26: {
+        "name": "CONDITION_SOURCE_TYPE_PHASE",
+        "description": "Not for 3.3.5a",
+        "source_group": "N/A",
+        "source_entry": "N/A",
+        "condition_targets": {}
+    },
+    27: {
+        "name": "CONDITION_SOURCE_TYPE_GRAVEYARD",
+        "description": "Not for 3.3.5a",
+        "source_group": "N/A",
+        "source_entry": "N/A",
+        "condition_targets": {}
+    },
     28: {
         "name": "CONDITION_SOURCE_TYPE_PLAYER_LOOT_TEMPLATE",
         "description": "Condition for player loot (PvP, etc.)",
@@ -229,15 +253,21 @@ SOURCE_TYPES = {
         "condition_targets": {0: "Player"}
     },
     29: {
-        "name": "CONDITION_SOURCE_TYPE_CREATURE_VISIBILITY",
-        "description": "Condition for creature visibility to players",
+        "name": "CONDITION_SOURCE_TYPE_CREATURE_RESPAWN",
+        "description": "Condition for creature respawn, checked again after each respawn delay",
         "source_group": "Always 0",
         "source_entry": "creature_template.entry",
+        "condition_targets": {0: "Creature"}
+    },
+    30: {
+        "name": "CONDITION_SOURCE_TYPE_OBJECT_VISIBILITY",
+        "description": "Condition for a player to see a creature or gameobject (game masters always see it)",
+        "source_group": "0 = creature, 1 = gameobject",
+        "source_entry": "creature_template.entry or gameobject_template.entry",
+        "source_id": "Spawn GUID (0 = every spawn of the entry)",
         "condition_targets": {
             0: "Player",
-            1: "Creature"
+            1: "Creature or gameobject"
         }
     }
 }
-
-# Condition Type definitions

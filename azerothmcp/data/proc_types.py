@@ -150,6 +150,12 @@ SPELL_PROC_SCHEMA = {
 }
 
 
+def parse_mask(value: int | str) -> int:
+    """A bitmask given as a number, or as decimal or hexadecimal ("0x14") text."""
+    text = str(value).strip()
+    return int(text, 16 if text.lower().startswith("0x") else 10)
+
+
 def decode_proc_flags(value: int) -> list:
     """Decode a ProcFlags bitmask into individual flags."""
     flags = []

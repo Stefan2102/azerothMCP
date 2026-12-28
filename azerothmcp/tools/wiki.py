@@ -4,6 +4,7 @@
 import json
 
 from ..config import WIKI_PATH
+from ..safe_path import path_inside
 
 
 def register_wiki_tools(mcp):
@@ -52,7 +53,7 @@ def register_wiki_tools(mcp):
             results.sort(key=lambda x: x["score"], reverse=True)
             results = results[:max_results]
 
-            return json.dumps(results, indent=2)
+            return json.dumps(results)
         except Exception as e:
             return json.dumps({"error": str(e)})
 
@@ -60,9 +61,11 @@ def register_wiki_tools(mcp):
     def read_wiki_page(filename: str) -> str:
         """Read a specific wiki documentation page."""
         try:
-            wiki_file = WIKI_PATH / filename
+            wiki_file = path_inside(WIKI_PATH, filename)
+            if wiki_file is None:
+                return json.dumps({"error": "Path traversal not allowed"})
             if not wiki_file.exists():
-                wiki_file = WIKI_PATH / f"{filename}.md"
+                wiki_file = wiki_file.with_name(f"{wiki_file.name}.md")
 
             if not wiki_file.exists():
                 return json.dumps({
@@ -77,7 +80,7 @@ def register_wiki_tools(mcp):
                 return json.dumps({
                     "warning": f"Content truncated (original: {len(content)} chars)",
                     "content": content[:max_size] + "\n\n... [TRUNCATED - use search_wiki for specific sections] ..."
-                }, indent=2)
+                })
 
             return content
         except Exception as e:

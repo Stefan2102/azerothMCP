@@ -22,6 +22,7 @@ import json
 from typing import Optional
 
 from ..db import execute_query
+from ..spells import load_spells
 
 
 def _load_source_types():
@@ -34,6 +35,42 @@ def _load_condition_types():
     """Lazy load condition types on-demand."""
     from ..data.condition_types import CONDITION_TYPES
     return CONDITION_TYPES
+
+
+# Condition types whose first value is an ID in one of these tables
+REFERENCED_TABLES = {
+    **dict.fromkeys((2, 3), ("item_template", "entry")),
+    **dict.fromkeys((8, 9, 14, 28, 43, 47), ("quest_template", "ID")),
+    29: ("creature_template", "entry"),
+    30: ("gameobject_template", "entry"),
+}
+SPELL_CONDITIONS = (1, 25)
+
+
+def _condition_info(condition_type: int) -> dict:
+    """Name and documentation of a condition type. Negative types point to a reference template."""
+    if condition_type < 0:
+        return {
+            "name": f"REFERENCE {condition_type}",
+            "description": f"Uses the conditions with SourceTypeOrReferenceId = {condition_type}",
+        }
+    return _load_condition_types().get(condition_type, {"name": "UNKNOWN", "description": "Unknown condition type"})
+
+
+def _broken_reference(condition: dict) -> str | None:
+    """What a condition points to that does not exist."""
+    condition_type, value = condition["ConditionTypeOrReference"], condition["ConditionValue1"]
+    if condition_type < 0:
+        if not execute_query("SELECT 1 FROM conditions WHERE SourceTypeOrReferenceId = %s LIMIT 1", "world", (condition_type,)):
+            return f"reference template {condition_type}"
+    elif condition_type in REFERENCED_TABLES:
+        table, key = REFERENCED_TABLES[condition_type]
+        if not execute_query(f"SELECT 1 FROM {table} WHERE {key} = %s", "world", (value,)):
+            return f"{value} in {table}"
+    elif condition_type in SPELL_CONDITIONS:
+        if value not in load_spells().by_id:
+            return f"spell {value}"
+    return None
 
 
 def register_condition_tools(mcp):
@@ -49,7 +86,6 @@ def register_condition_tools(mcp):
         """Get conditions for a specific source (loot, gossip, quest, SmartAI, vendor, etc.)."""
         try:
             SOURCE_TYPES = _load_source_types()
-            CONDITION_TYPES = _load_condition_types()
 
             # Build query
             query = "SELECT * FROM conditions WHERE SourceTypeOrReferenceId = %s AND SourceEntry = %s"
@@ -71,13 +107,13 @@ def register_condition_tools(mcp):
                 return json.dumps({
                     "message": f"No conditions found for source_type={source_type}, source_entry={source_entry}",
                     "source_type_info": SOURCE_TYPES.get(source_type, {"name": "UNKNOWN"})
-                }, indent=2)
+                })
 
             # Enhance results with explanations
             enhanced = []
             for row in results:
                 cond_type = row.get("ConditionTypeOrReference", 0)
-                cond_info = CONDITION_TYPES.get(cond_type, {"name": "UNKNOWN", "description": "Unknown condition type"})
+                cond_info = _condition_info(cond_type)
 
                 enhanced_row = dict(row)
                 enhanced_row["_condition_type_name"] = cond_info.get("name", "UNKNOWN")
@@ -102,7 +138,7 @@ def register_condition_tools(mcp):
                     "Different ElseGroups are ORed. "
                     "The overall condition passes if ANY ElseGroup passes."
                 )
-            }, indent=2, default=str)
+            }, default=str)
 
         except Exception as e:
             return json.dumps({"error": str(e)})
@@ -110,11 +146,21 @@ def register_condition_tools(mcp):
     @mcp.tool()
     def explain_condition(
         source_type: Optional[int] = None,
-        condition_type: Optional[int] = None
+        condition_type: Optional[int] = None,
+        list_all: str = ""
     ) -> str:
-        """Get documentation for condition source types and condition types."""
+        """Get documentation for condition source types and condition types. list_all: 'source' or 'condition' lists all types."""
         SOURCE_TYPES = _load_source_types()
         CONDITION_TYPES = _load_condition_types()
+
+        if list_all:
+            types = {"source": SOURCE_TYPES, "condition": CONDITION_TYPES}.get(list_all)
+            if types is None:
+                return json.dumps({"error": "list_all must be 'source' or 'condition'"})
+            return json.dumps([
+                {"id": type_id, "name": info["name"], "description": info["description"]}
+                for type_id, info in sorted(types.items())
+            ])
 
         result = {}
 
@@ -124,7 +170,7 @@ def register_condition_tools(mcp):
             else:
                 result["source_type"] = {
                     "error": f"Unknown source type {source_type}",
-                    "valid_range": "0-24, 28-29"
+                    "valid_range": "0-30"
                 }
 
         if condition_type is not None:
@@ -133,7 +179,7 @@ def register_condition_tools(mcp):
             else:
                 result["condition_type"] = {
                     "error": f"Unknown condition type {condition_type}",
-                    "valid_range": "0-49, 101-103"
+                    "valid_range": "0-49, 101-106"
                 }
 
         if source_type is None and condition_type is None:
@@ -152,7 +198,7 @@ def register_condition_tools(mcp):
                 "Example: explain_condition(source_type=15) for gossip menu option details."
             )
 
-        return json.dumps(result, indent=2)
+        return json.dumps(result)
 
     @mcp.tool()
     def diagnose_conditions(
@@ -162,9 +208,6 @@ def register_condition_tools(mcp):
     ) -> str:
         """Check conditions for broken references and common issues."""
         try:
-            SOURCE_TYPES = _load_source_types()
-            CONDITION_TYPES = _load_condition_types()
-
             # First get the conditions
             query = "SELECT * FROM conditions WHERE SourceTypeOrReferenceId = %s AND SourceEntry = %s"
             params = [source_type, source_entry]
@@ -184,106 +227,25 @@ def register_condition_tools(mcp):
 
             issues = []
 
-            # Check each condition
             for cond in conditions:
-                cond_type = cond.get("ConditionTypeOrReference", 0)
-                value1 = cond.get("ConditionValue1", 0)
-                value2 = cond.get("ConditionValue2", 0)
-                value3 = cond.get("ConditionValue3", 0)
-
-                # CONDITION_ITEM (2)
-                if cond_type == 2 and value1 > 0:
-                    item_check = execute_query(
-                        "SELECT entry, name FROM item_template WHERE entry = %s",
-                        "world",
-                        (value1,)
-                    )
-                    if not item_check:
-                        issues.append({
-                            "severity": "ERROR",
-                            "condition_id": f"ElseGroup={cond['ElseGroup']}",
-                            "issue": f"CONDITION_ITEM references non-existent item {value1}",
-                            "fix_hint": f"Add item {value1} to item_template or correct ConditionValue1"
-                        })
-
-                # CONDITION_QUESTREWARDED (8), CONDITION_QUESTTAKEN (9), CONDITION_QUESTSTATE (47)
-                if cond_type in [8, 9, 47] and value1 > 0:
-                    quest_check = execute_query(
-                        "SELECT ID, LogTitle FROM quest_template WHERE ID = %s",
-                        "world",
-                        (value1,)
-                    )
-                    if not quest_check:
-                        cond_name = {8: "CONDITION_QUESTREWARDED", 9: "CONDITION_QUESTTAKEN", 47: "CONDITION_QUESTSTATE"}.get(cond_type)
-                        issues.append({
-                            "severity": "ERROR",
-                            "condition_id": f"ElseGroup={cond['ElseGroup']}",
-                            "issue": f"{cond_name} references non-existent quest {value1}",
-                            "fix_hint": f"Add quest {value1} to quest_template or correct ConditionValue1"
-                        })
-
-                # CONDITION_AURA (1)
-                if cond_type == 1 and value1 > 0:
-                    # Note: spell_dbc may not have all spells, just warn
+                try:
+                    missing = _broken_reference(cond)
+                except OSError as e:
+                    issues.append({"severity": "INFO", "issue": f"Spell not checked, Spell.dbc is not readable: {e}"})
+                    continue
+                if missing:
                     issues.append({
-                        "severity": "INFO",
+                        "severity": "ERROR",
                         "condition_id": f"ElseGroup={cond['ElseGroup']}",
-                        "issue": f"CONDITION_AURA checks for spell {value1}. Verify spell exists in client DBC files.",
-                        "fix_hint": "Use a spell lookup tool to verify spell ID"
+                        "issue": f"{_condition_info(cond['ConditionTypeOrReference'])['name']} points to missing {missing}",
+                        "fix_hint": "Add the missing row or correct the condition"
                     })
 
-                # CONDITION_NEAR_CREATURE (29)
-                if cond_type == 29 and value1 > 0:
-                    creature_check = execute_query(
-                        "SELECT entry, name FROM creature_template WHERE entry = %s",
-                        "world",
-                        (value1,)
-                    )
-                    if not creature_check:
-                        issues.append({
-                            "severity": "ERROR",
-                            "condition_id": f"ElseGroup={cond['ElseGroup']}",
-                            "issue": f"CONDITION_NEAR_CREATURE references non-existent creature {value1}",
-                            "fix_hint": f"Add creature {value1} to creature_template or correct ConditionValue1"
-                        })
-
-                # CONDITION_NEAR_GAMEOBJECT (30)
-                if cond_type == 30 and value1 > 0:
-                    go_check = execute_query(
-                        "SELECT entry, name FROM gameobject_template WHERE entry = %s",
-                        "world",
-                        (value1,)
-                    )
-                    if not go_check:
-                        issues.append({
-                            "severity": "ERROR",
-                            "condition_id": f"ElseGroup={cond['ElseGroup']}",
-                            "issue": f"CONDITION_NEAR_GAMEOBJECT references non-existent gameobject {value1}",
-                            "fix_hint": f"Add gameobject {value1} to gameobject_template or correct ConditionValue1"
-                        })
-
-            # Check for logic issues
-            else_groups = {}
-            for cond in conditions:
-                eg = cond.get("ElseGroup", 0)
-                if eg not in else_groups:
-                    else_groups[eg] = []
-                else_groups[eg].append(cond)
-
-            for eg, group_conds in else_groups.items():
-                if len(group_conds) == 0:
-                    issues.append({
-                        "severity": "WARNING",
-                        "condition_id": f"ElseGroup={eg}",
-                        "issue": f"ElseGroup {eg} is empty",
-                        "fix_hint": "Remove empty ElseGroups"
-                    })
-
-            # Compact conditions (15 fields → essentials only)
+            # Compact conditions 
             conditions_compact = []
             for cond in conditions:
                 cond_type = cond.get("ConditionTypeOrReference", 0)
-                cond_info = CONDITION_TYPES.get(cond_type, {"name": "UNKNOWN"})
+                cond_info = _condition_info(cond_type)
 
                 compact = {
                     "ElseGroup": cond.get("ElseGroup"),
@@ -311,7 +273,7 @@ def register_condition_tools(mcp):
                 "issues": issues,
                 "conditions": conditions_compact,
                 "_hint": "Use get_conditions() for full condition details with explanations"
-            }, indent=2, default=str)
+            }, default=str)
 
         except Exception as e:
             return json.dumps({"error": str(e)})
@@ -326,7 +288,6 @@ def register_condition_tools(mcp):
         """Search for conditions by type or value."""
         try:
             SOURCE_TYPES = _load_source_types()
-            CONDITION_TYPES = _load_condition_types()
 
             query_parts = ["SELECT * FROM conditions WHERE 1=1"]
             params = []
@@ -357,33 +318,13 @@ def register_condition_tools(mcp):
                 st = row.get("SourceTypeOrReferenceId", 0)
                 ct = row.get("ConditionTypeOrReference", 0)
                 enhanced_row["_source_type_name"] = SOURCE_TYPES.get(st, {}).get("name", "UNKNOWN")
-                enhanced_row["_condition_type_name"] = CONDITION_TYPES.get(ct, {}).get("name", "UNKNOWN")
+                enhanced_row["_condition_type_name"] = _condition_info(ct)["name"]
                 enhanced.append(enhanced_row)
 
             return json.dumps({
                 "count": len(enhanced),
                 "conditions": enhanced
-            }, indent=2, default=str)
+            }, default=str)
 
         except Exception as e:
             return json.dumps({"error": str(e)})
-
-    @mcp.tool()
-    def list_condition_types() -> str:
-        """List all available condition types."""
-        CONDITION_TYPES = _load_condition_types()
-        types = [
-            {"id": k, "name": v["name"], "description": v["description"]}
-            for k, v in sorted(CONDITION_TYPES.items())
-        ]
-        return json.dumps(types, indent=2)
-
-    @mcp.tool()
-    def list_condition_source_types() -> str:
-        """List all available condition source types."""
-        SOURCE_TYPES = _load_source_types()
-        types = [
-            {"id": k, "name": v["name"], "description": v["description"]}
-            for k, v in sorted(SOURCE_TYPES.items())
-        ]
-        return json.dumps(types, indent=2)

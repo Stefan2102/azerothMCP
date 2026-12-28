@@ -296,7 +296,7 @@ if __name__ == "__main__":
         print("Example:")
         print("  export SOAP_USERNAME=admin")
         print("  export SOAP_PASSWORD=admin_pass")
-        print("  python soap_client.py")
+        print("  python -m azerothmcp.soap_client")
         sys.exit(1)
 
     print(f"Connecting to {client.host}:{client.port}...")

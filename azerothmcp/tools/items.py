@@ -11,7 +11,7 @@ def register_item_tools(mcp):
 
     @mcp.tool()
     def get_item_template(entry: int, full: bool = False) -> str:
-        """Get item_template data (compacted by default, use full=True for all 139 fields)."""
+        """Get item_template data (compacted by default, use full=True for all fields)."""
         try:
             results = execute_query(
                 "SELECT * FROM item_template WHERE entry = %s",
@@ -24,9 +24,9 @@ def register_item_tools(mcp):
             item = results[0]
 
             if full:
-                return json.dumps(item, indent=2, default=str)
+                return json.dumps(item, default=str)
 
-            # Return essential fields only (139 → ~12 + non-zero values)
+            # Return essential fields only
             compact = {
                 "entry": item["entry"],
                 "name": item.get("name"),
@@ -76,8 +76,8 @@ def register_item_tools(mcp):
             if spells:
                 compact["spells"] = spells
 
-            compact["_hint"] = "Use full=True for all 139 fields"
-            return json.dumps(compact, indent=2, default=str)
+            compact["_hint"] = "Use full=True for all fields"
+            return json.dumps(compact, default=str)
         except Exception as e:
             return json.dumps({"error": str(e)})
 
@@ -90,6 +90,6 @@ def register_item_tools(mcp):
                 "world",
                 (f"%{name_pattern}%",)
             )
-            return json.dumps(results, indent=2, default=str)
+            return json.dumps(results, default=str)
         except Exception as e:
             return json.dumps({"error": str(e)})

@@ -17,75 +17,66 @@
 """
 MCP Tools for AzerothCore
 
-This package contains all the tool modules that are registered with the MCP server.
-Uses progressive disclosure with minimal docstrings and lazy-loaded reference data.
+Every category is a module with a register function. The settings decide which ones are loaded.
 """
 
 import logging
+from importlib import import_module
+from types import SimpleNamespace
 
-# Import discovery tools FIRST - these enable progressive exploration
-from .discovery import register_discovery_tools
-
-# Import tool modules
-from .database import register_database_tools
-from .creatures import register_creature_tools
-from .smartai import register_smartai_tools
-from .gameobjects import register_gameobject_tools
-from .quests import register_quest_tools
-from .items import register_item_tools
-from .spells import register_spell_tools
-from .soap import register_soap_tools
-from .conditions import register_condition_tools
-from .waypoints import register_waypoint_tools
-from .procs import register_proc_tools
-from .ghostactor import register_ghostactor_tools
-
-# Optional imports (controlled by config)
-from ..config import ENABLE_WIKI, ENABLE_SOURCE_CODE, ENABLE_SANDBOX, ENABLE_PACKET_PARSER, ENABLE_DBC_PARSER, LOG_TOOL_CALLS, LOG_LEVEL
-if ENABLE_WIKI:
-    from .wiki import register_wiki_tools
-if ENABLE_SOURCE_CODE:
-    from .source import register_source_tools
-if ENABLE_SANDBOX:
-    from .sandbox import register_sandbox_tools
-if ENABLE_PACKET_PARSER:
-    from .packets import register_packet_tools
-if ENABLE_DBC_PARSER:
-    from .dbc import register_dbc_tools
+from ..config import (
+    ENABLE_DBC_PARSER, ENABLE_GHOST_ACTOR, ENABLE_PACKET_PARSER, ENABLE_SANDBOX, ENABLE_SOURCE_CODE,
+    ENABLE_TOOL_LIST, ENABLE_WIKI, LOG_LEVEL, LOG_TOOL_CALLS, SOAP_ENABLED,
+)
 
 # Configure logging based on settings
 if LOG_TOOL_CALLS:
     from ..logging import tool_logger
     tool_logger.logger.setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
 
+# Category, description, module and register function, enabled
+CATEGORIES = [
+    ("database", "SQL queries and schema inspection", "database.register_database_tools", True),
+    ("creatures", "NPC/creature data and search", "creatures.register_creature_tools", True),
+    ("smartai", "SmartAI scripting system", "smartai.register_smartai_tools", True),
+    ("gameobjects", "GameObject data and search", "gameobjects.register_gameobject_tools", True),
+    ("quests", "Quest data and diagnostics", "quests.register_quest_tools", True),
+    ("items", "Item data and search", "items.register_item_tools", True),
+    ("spells", "Spell data, procs, names and search", "spells.register_spell_tools", True),
+    ("procs", "Spell proc system (spell_proc table, QAston system)", "procs.register_proc_tools", True),
+    ("dbc", "All DBC files with the rows of the *_dbc tables", "dbc_tables.register_dbc_table_tools", ENABLE_DBC_PARSER),
+    ("conditions", "Database conditions for loot, gossip, quests, etc.", "conditions.register_condition_tools", True),
+    ("waypoints", "Waypoint paths and visualization", "waypoints.register_waypoint_tools", True),
+    ("soap", "Live server GM commands via SOAP", "soap.register_soap_tools", SOAP_ENABLED),
+    ("ghostactor", "Ghost Actor System 3D visualization (demo + real data)", "ghostactor.register_ghostactor_tools",
+     ENABLE_GHOST_ACTOR),
+    ("wiki", "AzerothCore wiki documentation", "wiki.register_wiki_tools", ENABLE_WIKI),
+    ("source", "C++ source code search and reading", "source.register_source_tools", ENABLE_SOURCE_CODE),
+    ("sandbox", "Programmatic multi-query investigations (execute Python code)", "sandbox.register_sandbox_tools",
+     ENABLE_SANDBOX),
+    ("packets", "WowPacketParser sniff analysis (targeted extraction)", "packets.register_packet_tools",
+     ENABLE_PACKET_PARSER),
+]
+
 
 def register_all_tools(mcp):
-    """Register all tools with the MCP server."""
-    # Register discovery tools FIRST so AI can explore on-demand
-    register_discovery_tools(mcp)
+    """Register all enabled tools with the MCP server."""
+    catalog = {}
 
-    # Register all domain-specific tools with minimal docstrings
-    register_database_tools(mcp)
-    register_creature_tools(mcp)
-    register_smartai_tools(mcp)
-    register_gameobject_tools(mcp)
-    register_quest_tools(mcp)
-    register_item_tools(mcp)
-    register_spell_tools(mcp)
-    register_soap_tools(mcp)
-    register_condition_tools(mcp)
-    register_waypoint_tools(mcp)
-    register_proc_tools(mcp)
-    register_ghostactor_tools(mcp)
+    def tool():
+        def register(function):
+            catalog[category]["tools"].append(function.__name__)
+            # The answers are JSON text already, structured output would send each one twice
+            return mcp.tool(structured_output=False)(function)
+        return register
 
-    # Register optional tools if enabled
-    if ENABLE_WIKI:
-        register_wiki_tools(mcp)
-    if ENABLE_SOURCE_CODE:
-        register_source_tools(mcp)
-    if ENABLE_SANDBOX:
-        register_sandbox_tools(mcp)
-    if ENABLE_PACKET_PARSER:
-        register_packet_tools(mcp)
-    if ENABLE_DBC_PARSER:
-        register_dbc_tools(mcp)
+    recorder = SimpleNamespace(tool=tool)
+    for category, description, path, enabled in CATEGORIES:
+        if enabled:
+            catalog[category] = {"description": description, "tools": []}
+            module, function = path.split(".")
+            getattr(import_module(f".{module}", __name__), function)(recorder)
+
+    if ENABLE_TOOL_LIST:
+        from .discovery import register_discovery_tools
+        register_discovery_tools(mcp, catalog)

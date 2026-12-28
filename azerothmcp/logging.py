@@ -79,6 +79,8 @@ class ToolLogger:
             handler.setFormatter(ToolLogFormatter())
             self.logger.addHandler(handler)
             self.logger.setLevel(logging.INFO)
+            # The root logger has its own handler and would print each line again
+            self.logger.propagate = False
 
     def log_tool_call(self, tool_name: str, category: str, params: dict,
                       result: Any, duration: float, error: str = None):

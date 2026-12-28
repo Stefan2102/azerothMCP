@@ -22,14 +22,7 @@ import json
 
 from ..db import execute_query
 from ..config import AZEROTHCORE_SRC_PATH
-
-# Import SAI comment generator (Keira3 port)
-try:
-    from sai_comment_generator import SaiCommentGenerator
-    SAI_GENERATOR_AVAILABLE = True
-except ImportError:
-    SAI_GENERATOR_AVAILABLE = False
-    SaiCommentGenerator = None
+from ..sai_comment_generator import SaiCommentGenerator
 
 
 def _mysql_query_for_sai(query: str, database: str = "world"):
@@ -39,7 +32,7 @@ def _mysql_query_for_sai(query: str, database: str = "world"):
 
 def add_sai_comments(scripts: list, name: str) -> list:
     """Add Keira3-style comments to SmartAI scripts."""
-    if not SAI_GENERATOR_AVAILABLE or not scripts:
+    if not scripts:
         return scripts
 
     try:
@@ -53,25 +46,69 @@ def add_sai_comments(scripts: list, name: str) -> list:
 
 def get_entity_name(entryorguid: int, source_type: int) -> str:
     """Get entity name for SAI comment generation."""
-    name = f"Entity {entryorguid}"
+    table = "gameobject" if source_type == 1 else "creature"
+    if source_type not in (0, 1, 9):
+        return f"Entity {entryorguid}"
     try:
-        if source_type == 0:  # Creature
+        if entryorguid < 0:  # script of a single spawn
             result = execute_query(
-                "SELECT name FROM creature_template WHERE entry = %s",
-                "world", (abs(entryorguid),)
+                f"SELECT t.name FROM {table} s JOIN {table}_template t ON t.entry = s.id WHERE s.guid = %s",
+                "world", (-entryorguid,)
             )
-            if result:
-                name = result[0].get("name", name)
-        elif source_type == 1:  # GameObject
-            result = execute_query(
-                "SELECT name FROM gameobject_template WHERE entry = %s",
-                "world", (abs(entryorguid),)
-            )
-            if result:
-                name = result[0].get("name", name)
+        else:
+            # Timed action lists are numbered creature entry * 100 + n
+            entry = entryorguid // 100 if source_type == 9 else entryorguid
+            result = execute_query(f"SELECT name FROM {table}_template WHERE entry = %s", "world", (entry,))
+        if result:
+            return result[0]["name"]
     except Exception:
         pass
-    return name
+    return f"Entity {entryorguid}"
+
+
+def _params(script: dict, prefix: str, count: int) -> list:
+    """Parameters up to the last one in use. Zeros before it stay, the position is the meaning."""
+    values = [script[f"{prefix}_param{i}"] for i in range(1, count + 1)]
+    while values and not values[-1]:
+        values.pop()
+    return values
+
+
+def compact_script(script: dict) -> dict:
+    """The fields of a smart_scripts row that differ from their usual value."""
+    compact = {
+        "id": script["id"],
+        "event": script["event_type"],
+        "action": script["action_type"],
+        "target": script["target_type"],
+    }
+    optional = {
+        "link": script["link"],
+        "phase_mask": script["event_phase_mask"],
+        "chance": script["event_chance"] if script["event_chance"] != 100 else None,
+        "flags": script["event_flags"],
+        "event_params": _params(script, "event", 6),
+        "action_params": _params(script, "action", 6),
+        "target_params": _params(script, "target", 4),
+        "comment": script["comment"],
+    }
+    position = [script[f"target_{axis}"] for axis in "xyzo"]
+    if any(position):
+        optional["target_position"] = position
+    # A chance of 0 is unusual and has to be visible
+    return compact | {k: v for k, v in optional.items() if v or (k == "chance" and v == 0)}
+
+
+def _called_action_lists(script: dict) -> list[int]:
+    """IDs of the timed action lists that a script row can start."""
+    params = [script[f"action_param{i}"] for i in range(1, 7)]
+    if script["action_type"] == 80:
+        return params[:1]
+    if script["action_type"] == 87:  # one of these at random
+        return [p for p in params if p]
+    if script["action_type"] == 88:  # one of this range at random
+        return list(range(params[0], min(params[1], params[0] + 99) + 1))
+    return []
 
 
 def _load_smart_events():
@@ -97,7 +134,7 @@ def register_smartai_tools(mcp):
 
     @mcp.tool()
     def get_smart_scripts(entryorguid: int, source_type: int = 0, full: bool = False) -> str:
-        """Get SmartAI scripts (compacted by default, use full=True for all 33 fields)."""
+        """Get SmartAI scripts (compacted by default, use full=True for all fields)."""
         try:
             results = execute_query(
                 """SELECT * FROM smart_scripts
@@ -117,119 +154,38 @@ def register_smartai_tools(mcp):
             if full:
                 # Return full data with comments
                 results = add_sai_comments(results, name)
-                return json.dumps(results, indent=2, default=str)
+                return json.dumps(results, default=str)
 
-            # Compact version (33 fields → essentials + non-zero params)
-            compact_scripts = []
-            for script in results:
-                compact = {
-                    "id": script["id"],
-                    "link": script["link"] if script["link"] else None,
-                    "event": script["event_type"],
-                    "action": script["action_type"],
-                    "target": script["target_type"],
-                }
-
-                # Add non-zero event params
-                event_params = [script[f"event_param{i}"] for i in range(1, 7) if script.get(f"event_param{i}")]
-                if event_params:
-                    compact["event_params"] = event_params
-
-                # Add non-zero action params
-                action_params = [script[f"action_param{i}"] for i in range(1, 7) if script.get(f"action_param{i}")]
-                if action_params:
-                    compact["action_params"] = action_params
-
-                # Add non-zero target params
-                target_params = [script[f"target_param{i}"] for i in range(1, 5) if script.get(f"target_param{i}")]
-                if target_params:
-                    compact["target_params"] = target_params
-
-                if script.get("comment"):
-                    compact["comment"] = script["comment"]
-
-                compact_scripts.append(compact)
+            compact_scripts = [compact_script(script) for script in results]
 
             return json.dumps({
                 "entity": {"entryorguid": entryorguid, "source_type": source_type, "name": name},
                 "script_count": len(compact_scripts),
                 "scripts": compact_scripts,
-                "_hint": "Use full=True for all 33 fields per script"
-            }, indent=2, default=str)
+                "_hint": "Use full=True for all fields per script"
+            }, default=str)
         except Exception as e:
             return json.dumps({"error": str(e)})
 
     @mcp.tool()
-    def explain_smart_script(event_type: int = None, action_type: int = None, target_type: int = None) -> str:
-        """Get documentation for SmartAI event/action/target types."""
-        if not any([event_type is not None, action_type is not None, target_type is not None]):
-            return json.dumps({
-                "error": "Must specify at least one of: event_type, action_type, or target_type"
-            })
+    def explain_smart_script(event_type: int = None, action_type: int = None, target_type: int = None,
+                             list_all: str = "") -> str:
+        """Get documentation for SmartAI event/action/target types. list_all: 'event', 'action' or 'target' lists all types with their names."""
+        types = {"event": _load_smart_events, "action": _load_smart_actions, "target": _load_smart_targets}
+        if list_all:
+            if list_all not in types:
+                return json.dumps({"error": "list_all must be 'event', 'action' or 'target'"})
+            return json.dumps([
+                {"id": type_id, "name": info["name"], "description": info["desc"]}
+                for type_id, info in sorted(types[list_all]().items())
+            ])
 
         result = {}
-
-        if event_type is not None:
-            SMART_EVENTS = _load_smart_events()
-            if event_type in SMART_EVENTS:
-                result["event"] = {
-                    "id": event_type,
-                    **SMART_EVENTS[event_type]
-                }
-            else:
-                result["event"] = {"error": f"Unknown event type {event_type}"}
-
-        if action_type is not None:
-            SMART_ACTIONS = _load_smart_actions()
-            if action_type in SMART_ACTIONS:
-                result["action"] = {
-                    "id": action_type,
-                    **SMART_ACTIONS[action_type]
-                }
-            else:
-                result["action"] = {"error": f"Unknown action type {action_type}"}
-
-        if target_type is not None:
-            SMART_TARGETS = _load_smart_targets()
-            if target_type in SMART_TARGETS:
-                result["target"] = {
-                    "id": target_type,
-                    **SMART_TARGETS[target_type]
-                }
-            else:
-                result["target"] = {"error": f"Unknown target type {target_type}"}
-
-        return json.dumps(result, indent=2)
-
-    @mcp.tool()
-    def list_smart_event_types() -> str:
-        """List all available SmartAI event types."""
-        SMART_EVENTS = _load_smart_events()
-        events = [
-            {"id": k, "name": v["name"], "description": v["desc"]}
-            for k, v in sorted(SMART_EVENTS.items())
-        ]
-        return json.dumps(events, indent=2)
-
-    @mcp.tool()
-    def list_smart_action_types() -> str:
-        """List all available SmartAI action types."""
-        SMART_ACTIONS = _load_smart_actions()
-        actions = [
-            {"id": k, "name": v["name"], "description": v["desc"]}
-            for k, v in sorted(SMART_ACTIONS.items())
-        ]
-        return json.dumps(actions, indent=2)
-
-    @mcp.tool()
-    def list_smart_target_types() -> str:
-        """List all available SmartAI target types."""
-        SMART_TARGETS = _load_smart_targets()
-        targets = [
-            {"id": k, "name": v["name"], "description": v["desc"]}
-            for k, v in sorted(SMART_TARGETS.items())
-        ]
-        return json.dumps(targets, indent=2)
+        for kind, type_id in (("event", event_type), ("action", action_type), ("target", target_type)):
+            if type_id is not None:
+                info = types[kind]().get(type_id)
+                result[kind] = {"id": type_id, **info} if info else {"error": f"Unknown {kind} type {type_id}"}
+        return json.dumps(result or {"error": "Give event_type, action_type, target_type or list_all"})
 
     @mcp.tool()
     def trace_script_chain(entryorguid: int, source_type: int = 0) -> str:
@@ -252,41 +208,33 @@ def register_smartai_tools(mcp):
             name = get_entity_name(entryorguid, source_type)
             main_scripts = add_sai_comments(main_scripts, name)
 
-            # Build execution chain
-            chain = []
-            linked_scripts = {}
-            action_lists = {}
-
-            for script in main_scripts:
-                script_info = {
+            def describe(script):
+                info = {
                     "id": script["id"],
                     "comment": script.get("_comment", ""),
                     "event_type": script["event_type"],
                     "action_type": script["action_type"],
-                    "link": script.get("link", 0)
                 }
+                if script["link"]:
+                    info["links_to"] = script["link"]
+                if lists := _called_action_lists(script):
+                    info["calls_action_lists"] = lists
+                return info
 
-                # Check for timed action lists (action type 80)
-                if script["action_type"] == 80:
-                    list_id = script.get("action_param1")
-                    if list_id and list_id not in action_lists:
-                        action_list_scripts = execute_query(
-                            """SELECT * FROM smart_scripts
-                               WHERE entryorguid = %s AND source_type = 9
-                               ORDER BY id""",
-                            "world",
-                            (list_id,)
-                        )
-                        if action_list_scripts:
-                            action_list_scripts = add_sai_comments(action_list_scripts, name)
-                            action_lists[list_id] = action_list_scripts
-                            script_info["calls_action_list"] = list_id
-
-                # Track links
-                if script.get("link", 0) > 0:
-                    script_info["links_to"] = script["link"]
-
-                chain.append(script_info)
+            # An action list can start further lists
+            action_lists = {}
+            open_lists = [i for script in main_scripts for i in _called_action_lists(script)]
+            while open_lists:
+                list_id = open_lists.pop(0)
+                if list_id in action_lists:
+                    continue
+                scripts = execute_query(
+                    "SELECT * FROM smart_scripts WHERE entryorguid = %s AND source_type = 9 ORDER BY id",
+                    "world",
+                    (list_id,)
+                )
+                action_lists[list_id] = add_sai_comments(scripts, name)
+                open_lists += [i for script in scripts for i in _called_action_lists(script)]
 
             result = {
                 "entity": {
@@ -294,22 +242,14 @@ def register_smartai_tools(mcp):
                     "source_type": source_type,
                     "name": name
                 },
-                "main_scripts": chain,
+                "main_scripts": [describe(script) for script in main_scripts],
                 "timed_action_lists": {
-                    str(list_id): [
-                        {
-                            "id": s["id"],
-                            "comment": s.get("_comment", ""),
-                            "event_type": s["event_type"],
-                            "action_type": s["action_type"]
-                        }
-                        for s in scripts
-                    ]
+                    list_id: [describe(script) for script in scripts] if scripts else "missing in smart_scripts"
                     for list_id, scripts in action_lists.items()
                 }
             }
 
-            return json.dumps(result, indent=2, default=str)
+            return json.dumps(result, default=str)
         except Exception as e:
             return json.dumps({"error": str(e)})
 
@@ -336,108 +276,51 @@ def register_smartai_tools(mcp):
         try:
             import re
 
-            with open(smartscript_cpp, 'r') as f:
+            with open(smartscript_cpp, 'r', encoding='utf-8') as f:
                 content = f.read()
 
             results = {}
 
-            def find_case_block(prefix, type_id, ref_data, context_before=200, context_after=1500):
+            def find_case_block(type_id, ref_data, context_before=200, context_after=1500):
                 """Find a case block by looking up the enum name from reference data."""
-                # Get enum name from reference data
-                enum_name = None
-                if type_id in ref_data:
-                    enum_name = ref_data[type_id].get("name")
+                if type_id not in ref_data:
+                    return None
 
-                if enum_name:
-                    # Search for exact enum name
-                    pattern = rf"case {re.escape(enum_name)}\b"
-                else:
-                    # Fallback: search by prefix pattern
-                    pattern = rf"case {prefix}[A-Z_]+:"
+                match = re.search(rf"case {re.escape(ref_data[type_id]['name'])}\b", content)
+                if not match:
+                    return None
 
-                match = re.search(pattern, content)
-                if match:
-                    start = max(0, match.start() - context_before)
-                    end = min(len(content), match.end() + context_after)
-                    return content[start:end]
-                return None
+                # Cut at line borders, half a line of code is misleading
+                start = content.rfind("\n", 0, max(0, match.start() - context_before)) + 1
+                end = content.find("\n", match.end() + context_after)
+                return content[start:end if end != -1 else len(content)]
 
             if event_type is not None:
                 SMART_EVENTS = _load_smart_events()
-                source = find_case_block("SMART_EVENT_", event_type, SMART_EVENTS, 200, 1000)
+                source = find_case_block(event_type, SMART_EVENTS, 200, 1000)
                 results["event_source"] = source or f"Event type {event_type} not found in SmartScript.cpp"
 
             if action_type is not None:
                 SMART_ACTIONS = _load_smart_actions()
-                source = find_case_block("SMART_ACTION_", action_type, SMART_ACTIONS)
+                source = find_case_block(action_type, SMART_ACTIONS)
                 results["action_source"] = source or f"Action type {action_type} not found in SmartScript.cpp"
 
             if target_type is not None:
                 SMART_TARGETS = _load_smart_targets()
-                source = find_case_block("SMART_TARGET_", target_type, SMART_TARGETS)
+                source = find_case_block(target_type, SMART_TARGETS)
                 results["target_source"] = source or f"Target type {target_type} not found in SmartScript.cpp"
 
-            return json.dumps(results, indent=2)
+            return json.dumps(results)
         except Exception as e:
             return json.dumps({"error": str(e)})
 
     @mcp.tool()
-    def generate_sai_comments(entryorguid: int, source_type: int = 0) -> str:
-        """Generate Keira3-style comments for scripts."""
-        if not SAI_GENERATOR_AVAILABLE:
-            return json.dumps({
-                "error": "SAI comment generator not available",
-                "hint": "Check sai_comment_generator.py installation"
-            })
-
-        try:
-            scripts = execute_query(
-                """SELECT * FROM smart_scripts
-                   WHERE entryorguid = %s AND source_type = %s
-                   ORDER BY id""",
-                "world",
-                (entryorguid, source_type)
-            )
-
-            if not scripts:
-                return json.dumps({
-                    "message": f"No scripts found for entryorguid={entryorguid}, source_type={source_type}"
-                })
-
-            name = get_entity_name(entryorguid, source_type)
-            scripts_with_comments = add_sai_comments(scripts, name)
-
-            return json.dumps(scripts_with_comments, indent=2, default=str)
-        except Exception as e:
-            return json.dumps({"error": str(e)})
-
-    @mcp.tool()
-    def generate_comment_for_script(script_dict: dict, entity_name: str) -> str:
-        """Generate comment for a single new script row."""
-        if not SAI_GENERATOR_AVAILABLE:
-            return json.dumps({
-                "error": "SAI comment generator not available"
-            })
-
+    def generate_sai_comments(scripts: list[dict], entity_name: str) -> str:
+        """Keira3-style comments for new smart_scripts rows (one or more, together they form one script). For rows in the database use get_smart_scripts with full=True."""
         try:
             generator = SaiCommentGenerator(mysql_query_func=_mysql_query_for_sai)
-            comment = generator.generate_comment([script_dict], script_dict, entity_name)
-            return json.dumps({"comment": comment})
-        except Exception as e:
-            return json.dumps({"error": str(e)})
-
-    @mcp.tool()
-    def generate_comments_for_scripts_batch(script_list: list, entity_name: str) -> str:
-        """Generate comments for multiple script rows at once."""
-        if not SAI_GENERATOR_AVAILABLE:
-            return json.dumps({
-                "error": "SAI comment generator not available"
-            })
-
-        try:
-            generator = SaiCommentGenerator(mysql_query_func=_mysql_query_for_sai)
-            for script in script_list:
-                script["_comment"] = generator.generate_comment(script_list, script, entity_name)
-            return json.dumps(script_list, indent=2, default=str)
+            for script in scripts:
+                script["_comment"] = generator.generate_comment(scripts, script, entity_name)
+            return json.dumps(scripts, default=str)
         except Exception as e:
             return json.dumps({"error": str(e)})

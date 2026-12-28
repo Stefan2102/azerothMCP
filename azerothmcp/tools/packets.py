@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from typing import Optional
+from xml.sax.saxutils import quoteattr
 
 from ..config import LOG_TOOL_CALLS
 
@@ -19,7 +20,7 @@ WPP_PATH = Path(os.path.expanduser(os.getenv(
     "WPP_PATH",
     "~/WowPacketParser/WowPacketParser/bin/Release"
 )))
-DOTNET_PATH = os.getenv("DOTNET_PATH", os.path.expanduser("~/.dotnet/dotnet"))
+DOTNET_PATH = os.path.expanduser(os.getenv("DOTNET_PATH", "~/.dotnet/dotnet"))
 
 
 def _parse_packet_header(line: str) -> Optional[dict]:
@@ -342,7 +343,7 @@ def register_packet_tools(mcp):
                 "showing": len(sorted_opcodes),
                 "opcodes": [{"name": name, "count": count} for name, count in sorted_opcodes],
                 "_hint": "Use search_packets(opcode='OPCODE_NAME') to find specific packets"
-            }, indent=2)
+            })
         except Exception as e:
             return json.dumps({"error": str(e)})
 
@@ -389,7 +390,7 @@ def register_packet_tools(mcp):
                 "limit": limit,
                 "filters": {"opcode": opcode, "entry_id": entry_id, "content_search": content_search, "packet_range": packet_range},
                 "packets": results,
-            }, indent=2)
+            })
         except Exception as e:
             return json.dumps({"error": str(e)})
 
@@ -408,7 +409,7 @@ def register_packet_tools(mcp):
 
             for packet in _iter_packets(parsed_path):
                 if packet["number"] == packet_number:
-                    return json.dumps(packet, indent=2)
+                    return json.dumps(packet)
                 if packet["number"] > packet_number:
                     break
 
@@ -440,7 +441,7 @@ def register_packet_tools(mcp):
                 if packet["number"] > end:
                     break
 
-            return json.dumps({"center": packet_number, "range": f"{start}-{end}", "count": len(packets), "packets": packets}, indent=2)
+            return json.dumps({"center": packet_number, "range": f"{start}-{end}", "count": len(packets), "packets": packets})
         except Exception as e:
             return json.dumps({"error": str(e)})
 
@@ -470,7 +471,7 @@ def register_packet_tools(mcp):
                     if len(creatures) >= limit:
                         break
 
-            return json.dumps({"count": len(creatures), "filter_entry": entry, "creatures": creatures}, indent=2)
+            return json.dumps({"count": len(creatures), "filter_entry": entry, "creatures": creatures})
         except Exception as e:
             return json.dumps({"error": str(e)})
 
@@ -496,7 +497,7 @@ def register_packet_tools(mcp):
                     if len(gameobjects) >= limit:
                         break
 
-            return json.dumps({"count": len(gameobjects), "filter_entry": entry, "gameobjects": gameobjects}, indent=2)
+            return json.dumps({"count": len(gameobjects), "filter_entry": entry, "gameobjects": gameobjects})
         except Exception as e:
             return json.dumps({"error": str(e)})
 
@@ -522,7 +523,7 @@ def register_packet_tools(mcp):
                     if len(quests) >= limit:
                         break
 
-            return json.dumps({"count": len(quests), "filter_quest_id": quest_id, "quests": quests}, indent=2)
+            return json.dumps({"count": len(quests), "filter_quest_id": quest_id, "quests": quests})
         except Exception as e:
             return json.dumps({"error": str(e)})
 
@@ -548,7 +549,7 @@ def register_packet_tools(mcp):
                     if len(moves) >= limit:
                         break
 
-            return json.dumps({"count": len(moves), "filter_entry": entry, "moves": moves}, indent=2)
+            return json.dumps({"count": len(moves), "filter_entry": entry, "moves": moves})
         except Exception as e:
             return json.dumps({"error": str(e)})
 
@@ -579,7 +580,7 @@ def register_packet_tools(mcp):
                     if len(messages) >= limit:
                         break
 
-            return json.dumps({"count": len(messages), "filters": {"chat_type": chat_type, "sender_entry": sender_entry}, "messages": messages}, indent=2)
+            return json.dumps({"count": len(messages), "filters": {"chat_type": chat_type, "sender_entry": sender_entry}, "messages": messages})
         except Exception as e:
             return json.dumps({"error": str(e)})
 
@@ -610,7 +611,7 @@ def register_packet_tools(mcp):
                     if len(casts) >= limit:
                         break
 
-            return json.dumps({"count": len(casts), "filters": {"spell_id": spell_id, "caster_entry": caster_entry}, "casts": casts}, indent=2)
+            return json.dumps({"count": len(casts), "filters": {"spell_id": spell_id, "caster_entry": caster_entry}, "casts": casts})
         except Exception as e:
             return json.dumps({"error": str(e)})
 
@@ -636,7 +637,7 @@ def register_packet_tools(mcp):
                     if len(emotes) >= limit:
                         break
 
-            return json.dumps({"count": len(emotes), "filter_entry": entry, "emotes": emotes}, indent=2)
+            return json.dumps({"count": len(emotes), "filter_entry": entry, "emotes": emotes})
         except Exception as e:
             return json.dumps({"error": str(e)})
 
@@ -673,8 +674,8 @@ def register_packet_tools(mcp):
             config_content = f'''<?xml version="1.0" encoding="utf-8"?>
 <configuration>
     <appSettings>
-        <add key="Filters" value="{opcode_filters or ''}"/>
-        <add key="EntryFilters" value="{entry_filters or ''}"/>
+        <add key="Filters" value={quoteattr(opcode_filters or '')}/>
+        <add key="EntryFilters" value={quoteattr(entry_filters or '')}/>
         <add key="FilterPacketsNum" value="{packet_limit}"/>
         <add key="DumpFormat" value="1"/>
         <add key="TargetedDatabase" value="2"/>
@@ -685,7 +686,7 @@ def register_packet_tools(mcp):
 </configuration>
 '''
 
-            with tempfile.NamedTemporaryFile(mode='w', suffix='.config', delete=False) as f:
+            with tempfile.NamedTemporaryFile(mode='w', suffix='.config', delete=False, encoding='utf-8') as f:
                 f.write(config_content)
                 temp_config = f.name
 
@@ -703,7 +704,7 @@ def register_packet_tools(mcp):
                         "output_file": str(output_file),
                         "filters_applied": {"opcodes": opcode_filters, "entries": entry_filters, "limit": packet_limit},
                         "_hint": f"Use search_packets('{output_file}') to explore results"
-                    }, indent=2)
+                    })
                 else:
                     return json.dumps({"success": False, "error": "Output file not found", "stderr": result.stderr[-500:] if result.stderr else None})
             finally:

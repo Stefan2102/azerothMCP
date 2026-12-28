@@ -387,7 +387,7 @@ class MapParser:
         hx = max(0, min(128, hx))
         hy = max(0, min(128, hy))
 
-        return float(tile.height_data.v9[hy, hx])
+        return float(tile.height_data.v9[hx, hy])
 
     def get_available_tiles(self, map_id: int) -> List[Tuple[int, int]]:
         """

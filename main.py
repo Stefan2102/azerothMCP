@@ -23,10 +23,11 @@ A Model Context Protocol server that provides Claude with access to:
 - Helper tools for understanding creature scripts and game mechanics
 """
 
-import os
+import threading
+
 import anyio
 import uvicorn
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from azerothmcp.config import (
     DB_CONFIG,
@@ -34,7 +35,6 @@ from azerothmcp.config import (
     READ_ONLY,
     WIKI_PATH,
     AZEROTHCORE_SRC_PATH,
-    ENABLE_SPELL_DBC,
     ENABLE_PACKET_PARSER,
     WPP_PATH,
     MCP_HOST,
@@ -46,30 +46,13 @@ from azerothmcp.config import (
     API_KEY,
 )
 from azerothmcp.auth import ApiKeyMiddleware
+from azerothmcp.sai_comment_generator import KEIRA_SQLITE_PATH
+from azerothmcp.soap_client import create_soap_client_from_env
 from azerothmcp.tools import register_all_tools
 
-# Check for optional features
-try:
-    from sai_comment_generator import SaiCommentGenerator
-    SAI_GENERATOR_AVAILABLE = True
-except ImportError:
-    SAI_GENERATOR_AVAILABLE = False
+_soap_client = create_soap_client_from_env() if SOAP_ENABLED else None
 
-try:
-    from soap_client import create_soap_client_from_env
-    SOAP_AVAILABLE = True
-    _soap_client = create_soap_client_from_env() if SOAP_ENABLED else None
-except ImportError:
-    SOAP_AVAILABLE = False
-    _soap_client = None
-
-
-# Initialize MCP server with SSE settings
-mcp = FastMCP(
-    "AzerothCore MCP Server",
-    host=MCP_HOST,
-    port=MCP_PORT
-)
+mcp = MCPServer("AzerothCore MCP Server")
 
 # Register all tools
 register_all_tools(mcp)
@@ -96,26 +79,20 @@ def print_startup_info():
     else:
         print(f"AzerothCore Source: NOT FOUND ({AZEROTHCORE_SRC_PATH})")
 
-    # Optional features
-    if ENABLE_SPELL_DBC:
-        print("Spell DBC: ENABLED")
-
-    # Keira3 SAI Comment Generator
-    if SAI_GENERATOR_AVAILABLE:
-        print("Keira3 SAI Generator: ENABLED")
+    # Keira3 is a submodule, so a clone can be without it
+    if KEIRA_SQLITE_PATH.exists():
+        print("Keira3 Spell Names: FOUND")
     else:
-        print("Keira3 SAI Generator: NOT AVAILABLE (check sai_comment_generator.py)")
+        print("Keira3 Spell Names: NOT FOUND (names come from Spell.dbc, see README.md)")
 
     # SOAP client status
-    if SOAP_AVAILABLE and SOAP_ENABLED:
+    if SOAP_ENABLED:
         if _soap_client:
             print(f"SOAP: ENABLED ({_soap_client.host}:{_soap_client.port})")
         else:
             print("SOAP: ENABLED but credentials not configured (set SOAP_USERNAME/SOAP_PASSWORD)")
-    elif SOAP_AVAILABLE:
-        print("SOAP: DISABLED (set SOAP_ENABLED=true to enable)")
     else:
-        print("SOAP: NOT AVAILABLE (check soap_client.py)")
+        print("SOAP: DISABLED (set SOAP_ENABLED=true to enable)")
 
     # Sandbox status (programmatic tool calling)
     if ENABLE_SANDBOX:
@@ -148,9 +125,18 @@ def print_startup_info():
     print()
 
 
+def preload_spells() -> None:
+    """Read all spells before the first tool needs them, this takes some seconds."""
+    from azerothmcp.spells import load_spells
+    try:
+        load_spells()
+    except (OSError, ValueError) as e:
+        print(f"Spell.dbc not loaded: {e}")
+
+
 async def _run_with_auth() -> None:
     """Run SSE server with API key middleware wrapping the Starlette app."""
-    starlette_app = mcp.sse_app()
+    starlette_app = mcp.sse_app(host=MCP_HOST)
     protected_app = ApiKeyMiddleware(starlette_app, API_KEY)
     config = uvicorn.Config(
         protected_app,
@@ -164,7 +150,8 @@ async def _run_with_auth() -> None:
 
 if __name__ == "__main__":
     print_startup_info()
+    threading.Thread(target=preload_spells, daemon=True).start()
     if API_KEY:
         anyio.run(_run_with_auth)
     else:
-        mcp.run(transport="sse")
+        mcp.run(transport="sse", host=MCP_HOST, port=MCP_PORT)

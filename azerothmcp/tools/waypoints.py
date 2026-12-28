@@ -1,19 +1,11 @@
 #!/usr/bin/env python3
-"""Waypoint tools
-Note: Complex visualization logic retained, docstrings minimized"""
+"""Waypoint tools"""
 
 import json
 from typing import Optional
 
 from ..db import execute_query
-from ..config import MAPS_PATH, VIZ_HOST, VIZ_PORT, ENABLE_VISUALIZATION
-
-# Visualization imports (if available)
-try:
-    from ..map_parser import MapParser
-    MAPS_AVAILABLE = True
-except ImportError:
-    MAPS_AVAILABLE = False
+from ..config import ENABLE_VISUALIZATION
 
 
 def register_waypoint_tools(mcp):
@@ -21,7 +13,7 @@ def register_waypoint_tools(mcp):
 
     @mcp.tool()
     def get_waypoint_path(path_id: int, full: bool = False) -> str:
-        """Get waypoint path data (compacted by default, use full=True for all 11 fields)."""
+        """Get waypoint path data (compacted by default, use full=True for all fields)."""
         try:
             waypoints = execute_query(
                 "SELECT * FROM waypoint_data WHERE id = %s ORDER BY point",
@@ -32,9 +24,9 @@ def register_waypoint_tools(mcp):
                 return json.dumps({"error": f"No waypoints found for path_id {path_id}"})
 
             if full:
-                return json.dumps(waypoints, indent=2, default=str)
+                return json.dumps(waypoints, default=str)
 
-            # Compact waypoints (11 fields → essentials only)
+            # Compact waypoints 
             compact_waypoints = []
             for wp in waypoints:
                 compact = {
@@ -62,8 +54,8 @@ def register_waypoint_tools(mcp):
                 "path_id": path_id,
                 "waypoint_count": len(compact_waypoints),
                 "waypoints": compact_waypoints,
-                "_hint": "Use full=True for all 11 fields"
-            }, indent=2, default=str)
+                "_hint": "Use full=True for all fields"
+            }, default=str)
         except Exception as e:
             return json.dumps({"error": str(e)})
 
@@ -72,7 +64,7 @@ def register_waypoint_tools(mcp):
         """Get all waypoint paths for a creature (compacted by default, use full=True for all fields)."""
         try:
             creature_addons = execute_query(
-                "SELECT guid, path_id FROM creature_addon WHERE path_id != 0 AND guid IN (SELECT guid FROM creature WHERE id1 = %s)",
+                "SELECT guid, path_id FROM creature_addon WHERE path_id != 0 AND guid IN (SELECT guid FROM creature WHERE id = %s)",
                 "world",
                 (creature_entry,)
             )
@@ -128,36 +120,35 @@ def register_waypoint_tools(mcp):
                 "path_count": len(paths),
                 "paths": paths,
                 "_hint": "Use full=True for all waypoint fields"
-            }, indent=2, default=str)
+            }, default=str)
         except Exception as e:
             return json.dumps({"error": str(e)})
 
     @mcp.tool()
     def search_waypoint_paths(path_id_pattern: Optional[int] = None, limit: int = 50) -> str:
-        """Find waypoint paths in the database."""
+        """Find waypoint paths in the database. The pattern matches any part of the path ID."""
         try:
             if path_id_pattern:
                 waypoints = execute_query(
-                    f"SELECT DISTINCT id FROM waypoint_data WHERE id = %s LIMIT {min(limit, 100)}",
+                    f"SELECT DISTINCT id FROM waypoint_data WHERE id LIKE %s ORDER BY id LIMIT {min(limit, 100)}",
                     "world",
-                    (path_id_pattern,)
+                    (f"%{path_id_pattern}%",)
                 )
             else:
                 waypoints = execute_query(
-                    f"SELECT DISTINCT id FROM waypoint_data LIMIT {min(limit, 100)}",
+                    f"SELECT DISTINCT id FROM waypoint_data ORDER BY id LIMIT {min(limit, 100)}",
                     "world"
                 )
             
-            return json.dumps([{"path_id": w["id"]} for w in waypoints], indent=2)
+            return json.dumps([{"path_id": w["id"]} for w in waypoints])
         except Exception as e:
             return json.dumps({"error": str(e)})
 
-    if MAPS_AVAILABLE and ENABLE_VISUALIZATION:
-        @mcp.tool()
-        def visualize_waypoints(path_id: int, map_id: int) -> str:
-            """Generate 2D PNG visualization on terrain."""
+    if ENABLE_VISUALIZATION:
+        from ..waypoint_viz import draw_path_2d, draw_path_3d
+
+        def draw(path_id: int, map_id: int, draw_path) -> str:
             try:
-                # Complex visualization logic (retained from original)
                 waypoints = execute_query(
                     "SELECT * FROM waypoint_data WHERE id = %s ORDER BY point",
                     "world",
@@ -165,32 +156,23 @@ def register_waypoint_tools(mcp):
                 )
                 if not waypoints:
                     return json.dumps({"error": f"No waypoints found for path_id {path_id}"})
-                
-                # Implementation retained from original file
-                return json.dumps({"message": "Visualization feature available", "path_id": path_id, "map_id": map_id})
+
+                path, has_terrain = draw_path(path_id, map_id, waypoints)
+                return json.dumps({
+                    "file": str(path),
+                    "open_in_browser": path.as_uri(),
+                    "waypoint_count": len(waypoints),
+                    "terrain": has_terrain
+                })
             except Exception as e:
                 return json.dumps({"error": str(e)})
 
         @mcp.tool()
+        def visualize_waypoints(path_id: int, map_id: int) -> str:
+            """Generate 2D PNG visualization on terrain."""
+            return draw(path_id, map_id, draw_path_2d)
+
+        @mcp.tool()
         def visualize_waypoints_3d(path_id: int, map_id: int) -> str:
-            """Generate interactive 3D visualization (opens in browser)."""
-            try:
-                # Complex 3D visualization logic (retained from original)
-                waypoints = execute_query(
-                    "SELECT * FROM waypoint_data WHERE id = %s ORDER BY point",
-                    "world",
-                    (path_id,)
-                )
-                if not waypoints:
-                    return json.dumps({"error": f"No waypoints found for path_id {path_id}"})
-                
-                # Implementation retained from original file
-                viz_url = f"http://{VIZ_HOST}:{VIZ_PORT}/waypoints/{path_id}"
-                return json.dumps({
-                    "message": "3D visualization started",
-                    "url": viz_url,
-                    "path_id": path_id,
-                    "map_id": map_id
-                })
-            except Exception as e:
-                return json.dumps({"error": str(e)})
+            """Generate interactive 3D visualization (HTML file to open in a browser)."""
+            return draw(path_id, map_id, draw_path_3d)

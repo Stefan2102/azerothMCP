@@ -4,19 +4,9 @@
 import json
 
 from ..config import SOAP_ENABLED
+from ..soap_client import create_soap_client_from_env
 
-# Import SOAP client for worldserver commands
-try:
-    from soap_client import create_soap_client_from_env
-    SOAP_AVAILABLE = True
-except ImportError:
-    SOAP_AVAILABLE = False
-    create_soap_client_from_env = None
-
-# Initialize SOAP client
-_soap_client = None
-if SOAP_AVAILABLE and SOAP_ENABLED:
-    _soap_client = create_soap_client_from_env()
+_soap_client = create_soap_client_from_env() if SOAP_ENABLED else None
 
 
 def register_soap_tools(mcp):
@@ -25,8 +15,6 @@ def register_soap_tools(mcp):
     @mcp.tool()
     def soap_execute_command(command: str) -> str:
         """Execute GM command on running worldserver via SOAP."""
-        if not SOAP_AVAILABLE:
-            return json.dumps({"success": False, "error": "SOAP client not available"})
         if not SOAP_ENABLED:
             return json.dumps({"success": False, "error": "SOAP not enabled (set SOAP_ENABLED=true)"})
         if _soap_client is None:
@@ -38,7 +26,7 @@ def register_soap_tools(mcp):
                 "success": response.success,
                 "message": response.message if response.success else None,
                 "error": response.fault_string if not response.success else None
-            }, indent=2)
+            })
         except Exception as e:
             return json.dumps({"success": False, "error": str(e)})
 

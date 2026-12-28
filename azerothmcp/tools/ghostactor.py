@@ -6,6 +6,7 @@ import random
 import math
 
 from ..db import execute_query
+from ..output_files import save_html
 
 CELL_SIZE = 66.0  # yards (same as AzerothCore grid cells)
 CELL_HEIGHT = 20.0  # visualization height
@@ -89,9 +90,9 @@ def generate_demo_data(grid_size, entities_per_cell, show_messages):
 def fetch_real_creature_data(map_id, center_x, center_y, radius):
     """Fetch real creature spawn data from the database."""
     query = """
-        SELECT c.guid, c.id1 as entry, ct.name, c.position_x, c.position_y, c.position_z
+        SELECT c.guid, c.id as entry, ct.name, c.position_x, c.position_y, c.position_z
         FROM creature c
-        JOIN creature_template ct ON c.id1 = ct.entry
+        JOIN creature_template ct ON c.id = ct.entry
         WHERE c.map = %s
           AND c.position_x BETWEEN %s AND %s
           AND c.position_y BETWEEN %s AND %s
@@ -763,15 +764,12 @@ def register_ghostactor_tools(mcp):
             # Generate HTML with plotly
             html = generate_3d_html(cells, entities, ghosts, messages)
 
-            # Save to temp file
-            output_path = "/tmp/ghost_actor_viz.html"
-            with open(output_path, "w") as f:
-                f.write(html)
+            output_path = save_html("ghost_actor_viz.html", html)
 
             return json.dumps({
                 "message": "3D visualization generated successfully",
-                "file": output_path,
-                "open_command": f"xdg-open {output_path}",
+                "file": str(output_path),
+                "open_in_browser": output_path.as_uri(),
                 "stats": {
                     "cells": len(cells),
                     "entities": len(entities),
@@ -779,7 +777,7 @@ def register_ghostactor_tools(mcp):
                     "messages": len(messages) if show_messages else 0,
                     "ghosts_per_entity": round(len(ghosts) / max(1, len(entities)), 1)
                 }
-            }, indent=2)
+            })
         except Exception as e:
             return json.dumps({"error": str(e)})
 
@@ -819,15 +817,12 @@ def register_ghostactor_tools(mcp):
             html = generate_3d_html(cells, entities, ghosts, messages, title,
                                    use_world_coords=True, terrain_points=terrain_points)
 
-            # Save to temp file
-            output_path = "/tmp/ghost_actor_viz_real.html"
-            with open(output_path, "w") as f:
-                f.write(html)
+            output_path = save_html("ghost_actor_viz_real.html", html)
 
             return json.dumps({
                 "message": "3D visualization generated from real data",
-                "file": output_path,
-                "open_command": f"xdg-open {output_path}",
+                "file": str(output_path),
+                "open_in_browser": output_path.as_uri(),
                 "location": {
                     "map": map_id,
                     "center_x": center_x,
@@ -844,7 +839,7 @@ def register_ghostactor_tools(mcp):
                     "total_ghosts": len(ghosts),
                     "messages": len(messages)
                 }
-            }, indent=2)
+            })
         except Exception as e:
             import traceback
             return json.dumps({"error": str(e), "traceback": traceback.format_exc()})

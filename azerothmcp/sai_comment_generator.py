@@ -12,10 +12,25 @@ Ported to Python for use in azerothMCP.
 """
 
 import sqlite3
+from contextlib import closing
+from functools import lru_cache
 from pathlib import Path
 
+from .data.emotes import EMOTES
+from .spells import load_spells
+
 # Path to Keira3's sqlite database (spell names, etc.)
-KEIRA_SQLITE_PATH = Path(__file__).parent / "Keira3/apps/keira/src/assets/sqlite.db"
+KEIRA_SQLITE_PATH = Path(__file__).parent.parent / "Keira3/apps/keira/src/assets/sqlite.db"
+
+
+@lru_cache(maxsize=1)
+def keira_spell_names(sqlite_path: Path = KEIRA_SQLITE_PATH) -> dict[int, str]:
+    """All spell names. The table has no index, so each single lookup would read all of it."""
+    if not sqlite_path.exists():
+        return {}
+    with closing(sqlite3.connect(sqlite_path)) as connection:
+        return dict(connection.execute("SELECT ID, spellName FROM spells"))
+
 
 # SAI Types
 SAI_TYPE_CREATURE = 0
@@ -65,7 +80,7 @@ SAI_TARGETS = {
     25: "CLOSEST_ENEMY", 26: "CLOSEST_FRIENDLY", 27: "LOOT_RECIPIENTS",
     28: "FARTHEST", 29: "VEHICLE_PASSENGER", 201: "PLAYER_WITH_AURA",
     202: "RANDOM_POINT", 203: "ROLE_SELECTION", 204: "SUMMONED_CREATURES",
-    205: "INSTANCE_STORAGE", 206: "FORMATION",
+    205: "INSTANCE_STORAGE", 206: "FORMATION", 207: "SHARED_OWNER_ENTITIES",
 }
 
 # Event comment templates (from Keira3's sai-comments.ts)
@@ -104,21 +119,21 @@ SAI_EVENT_COMMENTS = {
     31: "On Target Spellhit '_spellNameEventParamOne_'",
     32: "On Damaged Between _eventParamOne_-_eventParamTwo_",
     33: "On Target Damaged Between _eventParamOne_-_eventParamTwo_",
-    34: "On Reached Point _eventParamTwo_",
-    35: "On Summon Despawned",
+    34: "On _movementInform_",
+    35: "On Summon _summonNameEventParamOne_Despawned",
     36: "On Corpse Removed",
     37: "On Initialize",
     38: "On Data Set _eventParamOne_ _eventParamTwo_",
-    39: "On Path _waypointParamTwo_ Started",
-    40: "On Point _waypointParamOne_ of Path _waypointParamTwo_ Reached",
+    39: "On Path _escortPathParamTwo_ Started",
+    40: "On Point _waypointParamOne_ of Path _escortPathParamTwo_ Reached",
     46: "On Trigger",
     52: "On Text _eventParamOne_ Over",
     53: "On Received Heal Between _eventParamOne_-_eventParamTwo_",
     54: "On Just Summoned",
-    55: "On Path _eventParamTwo_ Paused",
-    56: "On Path _eventParamTwo_ Resumed",
-    57: "On Path _eventParamTwo_ Stopped",
-    58: "On Path _eventParamTwo_ Finished",
+    55: "On Path _escortPathParamTwo_ Paused",
+    56: "On Path _escortPathParamTwo_ Resumed",
+    57: "On Path _escortPathParamTwo_ Stopped",
+    58: "On Path _escortPathParamTwo_ Finished",
     59: "On Timed Event _eventParamOne_ Triggered",
     60: "On Update",
     61: "_previousLineComment_",
@@ -158,18 +173,18 @@ SAI_ACTION_COMMENTS = {
     2: "Set Faction _actionParamOne_",
     3: "_morphToEntryOrModelActionParams_",
     4: "Play Sound _actionParamOne_",
-    5: "Play Emote _actionParamOne_",
+    5: "Play Emote _emoteActionParamOne_",
     6: "Fail Quest '_questNameActionParamOne_'",
     7: "Add Quest '_questNameActionParamOne_'",
     8: "Set Reactstate _reactStateParamOne_",
     9: "Activate Gameobject",
-    10: "Play Random Emote (_actionRandomParameters_)",
+    10: "Play Random Emote (_emoteActionRandomParameters_)",
     11: "Cast '_spellNameActionParamOne_'",
     12: "Summon Creature '_creatureNameActionParamOne_'",
     13: "Set Single Threat _actionParamOne_-_actionParamTwo_",
     14: "Set All Threat _actionParamOne_-_actionParamTwo_",
     15: "Quest Credit '_questNameActionParamOne_'",
-    17: "Set Emote State _actionParamOne_",
+    17: "Set Emote State _emoteActionParamOne_",
     18: "Set Flag_getUnitFlags_",
     19: "Remove Flag_getUnitFlags_",
     20: "_continueOrStopActionParamOne_ Attacking",
@@ -186,7 +201,7 @@ SAI_ACTION_COMMENTS = {
     31: "Set Phase Random Between _actionParamOne_-_actionParamTwo_",
     32: "Reset Gameobject",
     33: "Quest Credit '_questNameKillCredit_'",
-    34: "Set Instance Data _actionParamOne_ to _actionParamTwo_",
+    34: "_instanceData_ _actionParamOne_ to _instDataParamTwo_",
     35: "Set Instance Data _actionParamOne_",
     36: "Update Template To '_creatureNameActionParamOne_'",
     37: "Kill Self",
@@ -205,7 +220,7 @@ SAI_ACTION_COMMENTS = {
     50: "Summon Gameobject _gameobjectNameActionParamOne_",
     51: "Kill Target",
     52: "Activate Taxi Path _actionParamOne_",
-    53: "Start _waypointStartActionParamThree_Path _actionParamTwo_",
+    53: "Start _waypointStartActionParamThree_Path _escortPathActionParamTwo_",
     54: "Pause Waypoint",
     55: "Stop Waypoint",
     56: "Add Item _addItemBasedOnActionParams_",
@@ -319,53 +334,79 @@ SAI_ACTION_COMMENTS = {
     236: "Resume Movement",
     237: "Run World State Script: Event: _actionParamOne_, Param: _actionParamTwo_",
     238: "Disable reward: Disable Reputation _onOffActionParamOne_, Disable Loot _onOffActionParamTwo_",
-    239: "Set Anim Tier _actionParamOne_",
-    240: "Set Gossip Menu _actionParamOne_",
+    239: "Set AnimTier _actionParamOne_",
+    240: "Set Gossip ID _actionParamOne_",
+    241: "Summon Gameobject Group _actionParamOne_",
+    242: "Increment Field _actionParamOne_ By _actionParamTwo_",
 }
 
 # Flags
-UNIT_FLAGS = {
-    "SERVER_CONTROLLED": 0x00000001, "NON_ATTACKABLE": 0x00000002,
-    "DISABLE_MOVE": 0x00000004, "PVP_ATTACKABLE": 0x00000008,
-    "RENAME": 0x00000010, "PREPARATION": 0x00000020,
-    "NOT_ATTACKABLE_1": 0x00000080, "IMMUNE_TO_PC": 0x00000100,
-    "IMMUNE_TO_NPC": 0x00000200, "LOOTING": 0x00000400,
-    "PET_IN_COMBAT": 0x00000800, "PVP": 0x00001000,
-    "SILENCED": 0x00002000, "PACIFIED": 0x00020000,
-    "STUNNED": 0x00040000, "IN_COMBAT": 0x00080000,
-    "DISARMED": 0x00200000, "CONFUSED": 0x00400000,
-    "FLEEING": 0x00800000, "PLAYER_CONTROLLED": 0x01000000,
-    "NOT_SELECTABLE": 0x02000000, "SKINNABLE": 0x04000000,
-    "MOUNT": 0x08000000, "SHEATHE": 0x40000000,
+UNIT_FLAG_NAMES = {
+    0x00000001: "Server Controlled", 0x00000002: "Not Attackable",
+    0x00000004: "Disable Movement", 0x00000008: "PvP Attackable",
+    0x00000010: "Rename", 0x00000020: "Preparation",
+    0x00000080: "Not Attackable", 0x00000100: "Immune To Players",
+    0x00000200: "Immune To NPC's", 0x00000400: "Looting",
+    0x00000800: "Pet In Combat", 0x00001000: "PvP",
+    0x00002000: "Silenced", 0x00020000: "Pacified",
+    0x00040000: "Stunned", 0x00080000: "In Combat",
+    0x00200000: "Disarmed", 0x00400000: "Confused",
+    0x00800000: "Fleeing", 0x01000000: "Player Controlled",
+    0x02000000: "Not Selectable", 0x04000000: "Skinnable",
+    0x08000000: "Mounted", 0x40000000: "Sheathed",
 }
 
-NPC_FLAGS = {
-    "GOSSIP": 0x00000001, "QUESTGIVER": 0x00000002,
-    "TRAINER": 0x00000010, "TRAINER_CLASS": 0x00000020,
-    "TRAINER_PROFESSION": 0x00000040, "VENDOR": 0x00000080,
-    "VENDOR_AMMO": 0x00000100, "VENDOR_FOOD": 0x00000200,
-    "VENDOR_POISON": 0x00000400, "VENDOR_REAGENT": 0x00000800,
-    "REPAIR": 0x00001000, "FLIGHTMASTER": 0x00002000,
-    "SPIRITHEALER": 0x00004000, "SPIRITGUIDE": 0x00008000,
-    "INNKEEPER": 0x00010000, "BANKER": 0x00020000,
-    "PETITIONER": 0x00040000, "TABARDDESIGNER": 0x00080000,
-    "BATTLEMASTER": 0x00100000, "AUCTIONEER": 0x00200000,
-    "STABLEMASTER": 0x00400000, "GUILD_BANKER": 0x00800000,
-    "SPELLCLICK": 0x01000000, "PLAYER_VEHICLE": 0x02000000,
+NPC_FLAG_NAMES = {
+    0x00000001: "Gossip", 0x00000002: "Questgiver",
+    0x00000004: "Unknown 1", 0x00000008: "Unknown 2",
+    0x00000010: "Trainer", 0x00000020: "Class Trainer",
+    0x00000040: "Profession Trainer", 0x00000080: "Vendor",
+    0x00000100: "Ammo Vendor", 0x00000200: "Food Vendor",
+    0x00000400: "Poison Vendor", 0x00000800: "Reagent Vendor",
+    0x00001000: "Repair Vendor", 0x00002000: "Flightmaster",
+    0x00004000: "Spirithealer", 0x00008000: "Spiritguide",
+    0x00010000: "Innkeeper", 0x00020000: "Banker",
+    0x00040000: "Petitioner", 0x00080000: "Tabard Designer",
+    0x00100000: "Battlemaster", 0x00200000: "Auctioneer",
+    0x00400000: "Stablemaster", 0x00800000: "Guild Banker",
+    0x01000000: "Spellclick", 0x02000000: "Player Vehicle",
 }
 
-GO_FLAGS = {
-    "IN_USE": 0x00000001, "LOCKED": 0x00000002,
-    "INTERACT_COND": 0x00000004, "TRANSPORT": 0x00000008,
-    "NOT_SELECTABLE": 0x00000010, "NODESPAWN": 0x00000020,
-    "TRIGGERED": 0x00000040, "FREEZE_ANIMATION": 0x00000080,
-    "DAMAGED": 0x00000200, "DESTROYED": 0x00000400,
+GO_FLAG_NAMES = {
+    0x00000001: "In Use", 0x00000002: "Locked",
+    0x00000004: "Interact Condition", 0x00000008: "Transport",
+    0x00000010: "Not Selectable", 0x00000020: "No Despawn",
+    0x00000040: "Triggered", 0x00000080: "Freezed",
+    0x00000200: "Damaged", 0x00000400: "Destroyed",
 }
 
-DYNAMIC_FLAGS = {
-    "LOOTABLE": 0x0001, "TRACK_UNIT": 0x0002, "TAPPED": 0x0004,
-    "TAPPED_BY_PLAYER": 0x0008, "SPECIALINFO": 0x0010, "DEAD": 0x0020,
-    "REFER_A_FRIEND": 0x0040, "TAPPED_BY_ALL_THREAT_LIST": 0x0080,
+DYNAMIC_FLAG_NAMES = {
+    0x0001: "Lootable", 0x0002: "Track Units", 0x0004: "Tapped",
+    0x0008: "Tapped By Player", 0x0010: "Special Info", 0x0020: "Dead",
+    0x0040: "Refer A Friend", 0x0080: "Tapped By Threatlist",
+}
+
+# Unit bytes 1: the second action parameter selects the byte, the first is its value
+BYTES1_NAMES = {
+    0: {
+        0: "Standstate Stand Up", 1: "Standstate Sit Down", 2: "Standstate Sit Down Chair",
+        3: "Standstate Sleep", 4: "Standstate Sit Low Chair", 5: "Standstate Sit Medium Chair",
+        6: "Standstate Sit High Chair", 7: "Standstate Dead", 8: "Standstate Kneel",
+        9: "Standstate Submerged",
+    },
+    2: {0x02: "Creep", 0x04: "Untrackable"},
+    3: {0x01: "Always Stand", 0x02: "Hover"},
+}
+
+MOTION_TYPE_NAMES = {
+    1: "Random", 2: "Waypoint", 3: "Animal Random", 4: "Confused", 5: "Chase",
+    6: "Home", 7: "Flight", 8: "Point", 9: "Fleeing", 10: "Distract",
+    11: "Assistance", 12: "Assistance Distract", 13: "Timed Fleeing", 14: "Follow",
+    15: "Rotate", 16: "Effect", 17: "Escort", 18: "Formation",
+}
+
+ENCOUNTER_STATE_NAMES = {
+    0: "NOT_STARTED", 1: "IN_PROGRESS", 2: "FAIL", 3: "DONE", 4: "SPECIAL", 5: "TO_BE_DECIDED",
 }
 
 EVENT_FLAGS = {
@@ -388,26 +429,18 @@ class SaiCommentGenerator:
         """
         self.mysql_query = mysql_query_func
         self.sqlite_path = sqlite_path or KEIRA_SQLITE_PATH
-        self._sqlite_conn = None
-
-    def _get_sqlite_conn(self):
-        """Get or create sqlite connection."""
-        if self._sqlite_conn is None and self.sqlite_path.exists():
-            self._sqlite_conn = sqlite3.connect(str(self.sqlite_path))
-        return self._sqlite_conn
 
     def get_spell_name(self, spell_id: int) -> str:
-        """Get spell name from Keira3's sqlite database."""
+        """Get spell name from Keira3's sqlite database, or from Spell.dbc if it is not there."""
         if not spell_id:
             return ""
-        conn = self._get_sqlite_conn()
-        if conn:
-            cursor = conn.cursor()
-            cursor.execute("SELECT spellName FROM spells WHERE ID = ?", (spell_id,))
-            row = cursor.fetchone()
-            if row:
-                return row[0]
-        return f"Spell {spell_id}"
+        if name := keira_spell_names(self.sqlite_path).get(spell_id):
+            return name
+        try:
+            spell = load_spells().by_id.get(spell_id)
+        except OSError:
+            spell = None
+        return spell.name if spell else f"Spell {spell_id}"
 
     def get_creature_name(self, entry: int) -> str:
         """Get creature name from MySQL."""
@@ -430,7 +463,7 @@ class SaiCommentGenerator:
             return f"Creature GUID {guid}"
         try:
             results = self.mysql_query(
-                f"SELECT ct.name FROM creature c JOIN creature_template ct ON c.id1 = ct.entry WHERE c.guid = {guid}",
+                f"SELECT ct.name FROM creature c JOIN creature_template ct ON c.id = ct.entry WHERE c.guid = {guid}",
                 "world"
             )
             if results:
@@ -484,6 +517,35 @@ class SaiCommentGenerator:
             pass
         return f"Quest {quest_id}"
 
+    def get_kill_credit_quest_title(self, npc_or_go: int) -> str:
+        """Get the title of the quest that asks for this kill credit."""
+        if npc_or_go and self.mysql_query:
+            try:
+                results = self.mysql_query(
+                    f"SELECT LogTitle FROM quest_template WHERE {npc_or_go} IN "
+                    "(RequiredNpcOrGo1, RequiredNpcOrGo2, RequiredNpcOrGo3, RequiredNpcOrGo4) ORDER BY ID LIMIT 1",
+                    "world"
+                )
+                if results:
+                    return results[0]["LogTitle"]
+            except Exception:
+                pass
+        return self.get_creature_name(npc_or_go)
+
+    def get_escort_path_name(self, path_id: int) -> str:
+        """Get the name of an escort path: the comment of its first point usually holds it."""
+        if path_id and self.mysql_query:
+            try:
+                results = self.mysql_query(
+                    f"SELECT point_comment FROM waypoints WHERE entry = {path_id} ORDER BY pointid LIMIT 1",
+                    "world"
+                )
+                if results and results[0]["point_comment"]:
+                    return f"'{results[0]['point_comment']}'"
+            except Exception:
+                pass
+        return str(path_id)
+
     def get_item_name(self, entry: int) -> str:
         """Get item name from MySQL."""
         if not entry or not self.mysql_query:
@@ -515,17 +577,19 @@ class SaiCommentGenerator:
             27: "Loot Recipients", 28: "Farthest Target", 29: "Vehicle Seat",
             201: "Player With Aura", 202: "Random Point", 203: "Class Roles",
             204: "Summoned Creatures", 205: "Instance Storage",
-            206: "Formation Members",
+            206: "Formation", 207: "Shared Owner Entities",
         }
 
         if target_type in target_strings:
             return target_strings[target_type]
         elif target_type in (9, 11, 19):  # CREATURE_RANGE, CREATURE_DISTANCE, CLOSEST_CREATURE
-            return f"Closest Creature '{self.get_creature_name(target_param1)}'"
+            pattern = {9: "Creature in Range '{}'", 11: "Creature in Distance '{}'", 19: "Closest Creature '{}'"}
+            return pattern[target_type].format(self.get_creature_name(target_param1))
         elif target_type == 10:  # CREATURE_GUID
             return f"Closest Creature '{self.get_creature_name_by_guid(target_param1)}'"
         elif target_type in (13, 15, 20):  # GAMEOBJECT_RANGE, GAMEOBJECT_DISTANCE, CLOSEST_GAMEOBJECT
-            return f"Closest Gameobject '{self.get_gameobject_name(target_param1)}'"
+            pattern = {13: "Gameobject in Range '{}'", 15: "Gameobject in Distance '{}'", 20: "Closest Gameobject '{}'"}
+            return pattern[target_type].format(self.get_gameobject_name(target_param1))
         elif target_type == 14:  # GAMEOBJECT_GUID
             return f"Closest Gameobject '{self.get_gameobject_name_by_guid(target_param1)}'"
 
@@ -544,67 +608,23 @@ class SaiCommentGenerator:
                 return row
         return None
 
-    def _get_unit_flags_string(self, flags: int) -> str:
-        """Convert unit flags to human-readable string."""
-        flag_names = {
-            UNIT_FLAGS["SERVER_CONTROLLED"]: "Server Controlled",
-            UNIT_FLAGS["NON_ATTACKABLE"]: "Not Attackable",
-            UNIT_FLAGS["DISABLE_MOVE"]: "Disable Movement",
-            UNIT_FLAGS["PVP_ATTACKABLE"]: "PvP Attackable",
-            UNIT_FLAGS["RENAME"]: "Rename",
-            UNIT_FLAGS["PREPARATION"]: "Preparation",
-            UNIT_FLAGS["NOT_ATTACKABLE_1"]: "Not Attackable",
-            UNIT_FLAGS["IMMUNE_TO_PC"]: "Immune To Players",
-            UNIT_FLAGS["IMMUNE_TO_NPC"]: "Immune To NPC's",
-            UNIT_FLAGS["LOOTING"]: "Looting",
-            UNIT_FLAGS["PET_IN_COMBAT"]: "Pet In Combat",
-            UNIT_FLAGS["PVP"]: "PvP",
-            UNIT_FLAGS["SILENCED"]: "Silenced",
-            UNIT_FLAGS["PACIFIED"]: "Pacified",
-            UNIT_FLAGS["STUNNED"]: "Stunned",
-            UNIT_FLAGS["IN_COMBAT"]: "In Combat",
-            UNIT_FLAGS["DISARMED"]: "Disarmed",
-            UNIT_FLAGS["CONFUSED"]: "Confused",
-            UNIT_FLAGS["FLEEING"]: "Fleeing",
-            UNIT_FLAGS["PLAYER_CONTROLLED"]: "Player Controlled",
-            UNIT_FLAGS["NOT_SELECTABLE"]: "Not Selectable",
-            UNIT_FLAGS["SKINNABLE"]: "Skinnable",
-            UNIT_FLAGS["MOUNT"]: "Mounted",
-            UNIT_FLAGS["SHEATHE"]: "Sheathed",
-        }
-        parts = [name for flag, name in flag_names.items() if flags & flag]
-        return " & ".join(parts) if parts else ""
+    @staticmethod
+    def _flags_text(names: dict, flags: int) -> str:
+        """Text that follows "Set Flag" in an action comment."""
+        parts = [name for flag, name in names.items() if flags & flag]
+        return f"s {' & '.join(parts)}" if parts else " "
 
-    def _get_npc_flags_string(self, flags: int) -> str:
-        """Convert NPC flags to human-readable string."""
-        flag_names = {
-            NPC_FLAGS["GOSSIP"]: "Gossip",
-            NPC_FLAGS["QUESTGIVER"]: "Questgiver",
-            NPC_FLAGS["TRAINER"]: "Trainer",
-            NPC_FLAGS["TRAINER_CLASS"]: "Class Trainer",
-            NPC_FLAGS["TRAINER_PROFESSION"]: "Profession Trainer",
-            NPC_FLAGS["VENDOR"]: "Vendor",
-            NPC_FLAGS["VENDOR_AMMO"]: "Ammo Vendor",
-            NPC_FLAGS["VENDOR_FOOD"]: "Food Vendor",
-            NPC_FLAGS["VENDOR_POISON"]: "Poison Vendor",
-            NPC_FLAGS["VENDOR_REAGENT"]: "Reagent Vendor",
-            NPC_FLAGS["REPAIR"]: "Repair Vendor",
-            NPC_FLAGS["FLIGHTMASTER"]: "Flightmaster",
-            NPC_FLAGS["SPIRITHEALER"]: "Spirithealer",
-            NPC_FLAGS["SPIRITGUIDE"]: "Spiritguide",
-            NPC_FLAGS["INNKEEPER"]: "Innkeeper",
-            NPC_FLAGS["BANKER"]: "Banker",
-            NPC_FLAGS["PETITIONER"]: "Petitioner",
-            NPC_FLAGS["TABARDDESIGNER"]: "Tabard Designer",
-            NPC_FLAGS["BATTLEMASTER"]: "Battlemaster",
-            NPC_FLAGS["AUCTIONEER"]: "Auctioneer",
-            NPC_FLAGS["STABLEMASTER"]: "Stablemaster",
-            NPC_FLAGS["GUILD_BANKER"]: "Guild Banker",
-            NPC_FLAGS["SPELLCLICK"]: "Spellclick",
-            NPC_FLAGS["PLAYER_VEHICLE"]: "Player Vehicle",
-        }
-        parts = [name for flag, name in flag_names.items() if flags & flag]
-        return " & ".join(parts) if parts else ""
+    @staticmethod
+    def _emote_label(emote_id: int) -> str:
+        return f"{emote_id} ({EMOTES[emote_id]})" if emote_id in EMOTES else str(emote_id)
+
+    @staticmethod
+    def _movement_inform_text(script: dict) -> str:
+        motion_type = script.get("event_param1", 0)
+        point = script.get("event_param2", 0)
+        path = script.get("event_param3", 0)
+        movement = MOTION_TYPE_NAMES.get(motion_type, f"Type {motion_type}") if motion_type else "Any"
+        return f"Point {point or 'Any'}{f' of Path {path}' if path else ''} Reached ({movement} Movement)"
 
     def _generate_event_comment(self, script: dict, name: str, link_script: dict = None) -> str:
         """Generate the event part of the comment."""
@@ -629,9 +649,8 @@ class SaiCommentGenerator:
             link_event_type = link_script.get("event_type", 0)
             link_comment = SAI_EVENT_COMMENTS.get(link_event_type, "")
             event_line = event_line.replace("_previousLineComment_", link_comment)
-            # Copy event params from linked script
-            for i in range(1, 7):
-                script[f"event_param{i}"] = link_script.get(f"event_param{i}", 0)
+            # The text describes the linked row's event, so read its parameters. In a copy: callers show the row too.
+            script = {**script, **{f"event_param{i}": link_script.get(f"event_param{i}", 0) for i in range(1, 7)}}
 
         event_line = event_line.replace("_previousLineComment_", "MISSING LINK")
 
@@ -670,6 +689,15 @@ class SaiCommentGenerator:
         if "_waypointParamTwo_" in event_line:
             val = script.get("event_param2", 0)
             event_line = event_line.replace("_waypointParamTwo_", str(val) if val > 0 else "Any")
+        if "_escortPathParamTwo_" in event_line:
+            val = script.get("event_param2", 0)
+            event_line = event_line.replace("_escortPathParamTwo_", self.get_escort_path_name(val) if val > 0 else "Any")
+        if "_movementInform_" in event_line:
+            event_line = event_line.replace("_movementInform_", self._movement_inform_text(script))
+        if "_summonNameEventParamOne_" in event_line:
+            entry = script.get("event_param1", 0)
+            event_line = event_line.replace(
+                "_summonNameEventParamOne_", f"'{self.get_creature_name(entry)}' " if entry else "")
 
         return event_line
 
@@ -695,7 +723,7 @@ class SaiCommentGenerator:
         if "_questNameKillCredit_" in action_line:
             action_line = action_line.replace(
                 "_questNameKillCredit_",
-                self.get_quest_title(script.get("action_param1", 0))
+                self.get_kill_credit_quest_title(script.get("action_param1", 0))
             )
         if "_spellNameActionParamOne_" in action_line:
             action_line = action_line.replace(
@@ -823,14 +851,14 @@ class SaiCommentGenerator:
                 action_line = action_line.replace(placeholder, val)
 
         # Target type
-        if "_getTargetType_" in action_line:
-            action_line = action_line.replace("_getTargetType_", self._get_target_string(script))
         if "_startOrStopBasedOnTargetType_" in action_line:
             if script.get("target_type", 0) == 0:
                 action_line = action_line.replace("_startOrStopBasedOnTargetType_", "Stop")
                 action_line = action_line.replace("_getTargetType_", "")
             else:
                 action_line = action_line.replace("_startOrStopBasedOnTargetType_", "Start")
+        if "_getTargetType_" in action_line:
+            action_line = action_line.replace("_getTargetType_", self._get_target_string(script))
         if "_setOrientationTargetType_" in action_line:
             tt = script.get("target_type", 0)
             if tt == 1:  # SELF
@@ -842,28 +870,44 @@ class SaiCommentGenerator:
             action_line = action_line.replace("_setOrientationTargetType_", val)
 
         # Flags
-        if "_getUnitFlags_" in action_line:
-            flags_str = self._get_unit_flags_string(script.get("action_param1", 0))
-            if " & " in flags_str:
-                action_line = action_line.replace("_getUnitFlags_", f"s {flags_str}")
-            else:
-                action_line = action_line.replace("_getUnitFlags_", f" {flags_str}")
+        for placeholder, names in [
+            ("_getUnitFlags_", UNIT_FLAG_NAMES),
+            ("_getNpcFlags_", NPC_FLAG_NAMES),
+            ("_getGoFlags_", GO_FLAG_NAMES),
+            ("_getDynamicFlags_", DYNAMIC_FLAG_NAMES),
+        ]:
+            if placeholder in action_line:
+                action_line = action_line.replace(placeholder, self._flags_text(names, script.get("action_param1", 0)))
 
-        if "_getNpcFlags_" in action_line:
-            flags_str = self._get_npc_flags_string(script.get("action_param1", 0))
-            if " & " in flags_str:
-                action_line = action_line.replace("_getNpcFlags_", f"s {flags_str}")
-            else:
-                action_line = action_line.replace("_getNpcFlags_", f" {flags_str}")
+        if "_getBytes1Flags_" in action_line:
+            names = BYTES1_NAMES.get(script.get("action_param2", 0), {})
+            action_line = action_line.replace(
+                "_getBytes1Flags_",
+                names.get(script.get("action_param1", 0), "[Unknown bytes1]")
+            )
+
+        # Emotes
+        if "_emoteActionParamOne_" in action_line:
+            action_line = action_line.replace("_emoteActionParamOne_", self._emote_label(script.get("action_param1", 0)))
+
+        # Instance data
+        if "_instanceData_" in action_line:
+            is_boss_state = script.get("action_param3", 0) == 1
+            state = script.get("action_param2", 0)
+            action_line = action_line.replace("_instanceData_", "SetBossState" if is_boss_state else "Set Instance Data")
+            action_line = action_line.replace(
+                "_instDataParamTwo_",
+                ENCOUNTER_STATE_NAMES.get(state, "[Unknown Encounter State]") if is_boss_state else str(state)
+            )
 
         # Random parameters
+        params = [script.get(f"action_param{i}", 0) for i in range(1, 7)]
+        random_vals = params[:2] + [p for p in params[2:] if p > 0]
         if "_actionRandomParameters_" in action_line:
-            params = [script.get(f"action_param{i}", 0) for i in range(1, 7)]
-            random_vals = [str(params[0]), str(params[1])]
-            for p in params[2:]:
-                if p > 0:
-                    random_vals.append(str(p))
-            action_line = action_line.replace("_actionRandomParameters_", ", ".join(random_vals))
+            action_line = action_line.replace("_actionRandomParameters_", ", ".join(map(str, random_vals)))
+        if "_emoteActionRandomParameters_" in action_line:
+            action_line = action_line.replace(
+                "_emoteActionRandomParameters_", ", ".join(map(self._emote_label, random_vals)))
 
         # Power type
         if "_powerTypeActionParamOne_" in action_line:
@@ -889,6 +933,9 @@ class SaiCommentGenerator:
             p3 = script.get("action_param3", 0)
             val = "Waypoint " if p3 == 0 else ("Patrol " if p3 == 1 else "[Unknown Value] ")
             action_line = action_line.replace("_waypointStartActionParamThree_", val)
+        if "_escortPathActionParamTwo_" in action_line:
+            action_line = action_line.replace(
+                "_escortPathActionParamTwo_", self.get_escort_path_name(script.get("action_param2", 0)))
 
         # GO state
         if "_goStateActionParamOne_" in action_line:

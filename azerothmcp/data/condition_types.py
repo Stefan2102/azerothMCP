@@ -291,6 +291,13 @@ CONDITION_TYPES = {
         "value3": "Always 0",
         "notes": "Use NegativeCondition: 0=on land, 1=in water"
     },
+    41: {
+        "name": "CONDITION_TERRAIN_SWAP",
+        "description": "Not for 3.3.5a",
+        "value1": "N/A",
+        "value2": "N/A",
+        "value3": "Always 0"
+    },
     42: {
         "name": "CONDITION_STAND_STATE",
         "description": "Target stand state",
@@ -367,6 +374,27 @@ CONDITION_TYPES = {
         "description": "World script condition check",
         "value1": "Condition ID",
         "value2": "State",
+        "value3": "Always 0"
+    },
+    104: {
+        "name": "CONDITION_AI_DATA",
+        "description": "AI::GetData of the creature or gameobject returns the value",
+        "value1": "Data ID",
+        "value2": "Value",
+        "value3": "Always 0"
+    },
+    105: {
+        "name": "CONDITION_PLAYER_QUEUED_RANDOM_DUNGEON",
+        "description": "Player is queued for a random dungeon",
+        "value1": "0=any difficulty, 1=map difficulty must match Value2",
+        "value2": "Difficulty",
+        "value3": "Always 0"
+    },
+    106: {
+        "name": "CONDITION_UNIT_IN_COMBAT",
+        "description": "Unit is in combat",
+        "value1": "Always 0",
+        "value2": "Always 0",
         "value3": "Always 0"
     }
 }

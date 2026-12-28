@@ -42,24 +42,27 @@ DB_NAMES = {
 # Read-only mode (set to "false" to enable write operations)
 READ_ONLY = os.getenv("READ_ONLY", "true").lower() != "false"
 
-# Enable spell_dbc tool (only needed for custom spells)
-ENABLE_SPELL_DBC = os.getenv("ENABLE_SPELL_DBC", "false").lower() == "true"
-
 # Enable visualization tools (2D/3D waypoint visualization - requires matplotlib/plotly)
 ENABLE_VISUALIZATION = os.getenv("ENABLE_VISUALIZATION", "false").lower() == "true"
 
 # Enable packet parser tools (requires WowPacketParser)
 ENABLE_PACKET_PARSER = os.getenv("ENABLE_PACKET_PARSER", "false").lower() == "true"
 
-# Enable DBC parser tools (for reading Spell.dbc directly)
+# Enable the tools for all DBC files
 ENABLE_DBC_PARSER = os.getenv("ENABLE_DBC_PARSER", "true").lower() == "true"
+
+# Enable the 3D pictures of the Ghost Actor System
+ENABLE_GHOST_ACTOR = os.getenv("ENABLE_GHOST_ACTOR", "false").lower() == "true"
+
+# Enable tools that list the other tools (for AI apps without their own tool search)
+ENABLE_TOOL_LIST = os.getenv("ENABLE_TOOL_LIST", "false").lower() == "true"
 
 # DBC files path
 DBC_PATH = Path(os.path.expanduser(os.getenv("DBC_PATH", "~/azerothcore/data/dbc")))
 
 # WowPacketParser paths
 WPP_PATH = Path(os.path.expanduser(os.getenv("WPP_PATH", "~/WowPacketParser/WowPacketParser/bin/Release")))
-DOTNET_PATH = os.getenv("DOTNET_PATH", os.path.expanduser("~/.dotnet/dotnet"))
+DOTNET_PATH = os.path.expanduser(os.getenv("DOTNET_PATH", "~/.dotnet/dotnet"))
 
 # Enable wiki search tools (disabled by default to reduce token usage)
 ENABLE_WIKI = os.getenv("ENABLE_WIKI", "false").lower() == "true"
@@ -81,7 +84,7 @@ MCP_PORT = int(os.getenv("MCP_PORT", 8080))
 SOAP_ENABLED = os.getenv("SOAP_ENABLED", "false").lower() == "true"
 
 # Sandbox configuration (programmatic tool calling)
-ENABLE_SANDBOX = os.getenv("ENABLE_SANDBOX", "true").lower() == "true"
+ENABLE_SANDBOX = os.getenv("ENABLE_SANDBOX", "false").lower() == "true"
 
 # API Key authentication (set to require Bearer token on all SSE requests)
 API_KEY = os.getenv("API_KEY", "").strip()
@@ -93,10 +96,6 @@ LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 # Maps data path (for terrain visualization)
 MAPS_PATH = Path(os.path.expanduser(os.getenv("MAPS_PATH", "~/azerothcore/data/maps")))
 
-# Visualization host (for remote access to generated visualizations)
-VIZ_HOST = os.getenv("VIZ_HOST", "localhost")
-VIZ_PORT = int(os.getenv("VIZ_PORT", 8888))
-
 
 def get_config() -> dict:
     """Return all configuration as a dictionary."""
@@ -104,10 +103,11 @@ def get_config() -> dict:
         "DB_CONFIG": DB_CONFIG,
         "DB_NAMES": DB_NAMES,
         "READ_ONLY": READ_ONLY,
-        "ENABLE_SPELL_DBC": ENABLE_SPELL_DBC,
         "ENABLE_VISUALIZATION": ENABLE_VISUALIZATION,
         "ENABLE_PACKET_PARSER": ENABLE_PACKET_PARSER,
         "ENABLE_DBC_PARSER": ENABLE_DBC_PARSER,
+        "ENABLE_GHOST_ACTOR": ENABLE_GHOST_ACTOR,
+        "ENABLE_TOOL_LIST": ENABLE_TOOL_LIST,
         "DBC_PATH": str(DBC_PATH),
         "ENABLE_WIKI": ENABLE_WIKI,
         "ENABLE_SOURCE_CODE": ENABLE_SOURCE_CODE,
@@ -121,8 +121,6 @@ def get_config() -> dict:
         "MCP_PORT": MCP_PORT,
         "SOAP_ENABLED": SOAP_ENABLED,
         "MAPS_PATH": str(MAPS_PATH),
-        "VIZ_HOST": VIZ_HOST,
-        "VIZ_PORT": VIZ_PORT,
         "WPP_PATH": str(WPP_PATH),
         "DOTNET_PATH": DOTNET_PATH,
     }

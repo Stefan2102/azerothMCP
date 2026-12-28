@@ -11,7 +11,7 @@ def register_gameobject_tools(mcp):
 
     @mcp.tool()
     def get_gameobject_template(entry: int, full: bool = False) -> str:
-        """Get gameobject_template data (compacted by default, use full=True for all 36 fields)."""
+        """Get gameobject_template data (compacted by default, use full=True for all fields)."""
         try:
             results = execute_query(
                 "SELECT * FROM gameobject_template WHERE entry = %s",
@@ -24,9 +24,9 @@ def register_gameobject_tools(mcp):
             go = results[0]
 
             if full:
-                return json.dumps(go, indent=2, default=str)
+                return json.dumps(go, default=str)
 
-            # Return essential fields only (36 → ~8 + non-zero Data fields)
+            # Return essential fields only
             compact = {
                 "entry": go["entry"],
                 "name": go.get("name"),
@@ -56,8 +56,8 @@ def register_gameobject_tools(mcp):
             if go.get("ScriptName"):
                 compact["ScriptName"] = go["ScriptName"]
 
-            compact["_hint"] = "Use full=True for all 36 fields"
-            return json.dumps(compact, indent=2, default=str)
+            compact["_hint"] = "Use full=True for all fields"
+            return json.dumps(compact, default=str)
         except Exception as e:
             return json.dumps({"error": str(e)})
 
@@ -70,6 +70,6 @@ def register_gameobject_tools(mcp):
                 "world",
                 (f"%{name_pattern}%",)
             )
-            return json.dumps(results, indent=2, default=str)
+            return json.dumps(results, default=str)
         except Exception as e:
             return json.dumps({"error": str(e)})
