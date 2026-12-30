@@ -217,15 +217,21 @@ With the virtual environment active:
 python main.py
 ```
 
-The server runs on `http://localhost:8080/sse` (SSE transport).
+The server runs on `http://localhost:8080/mcp` (Streamable HTTP) and `http://localhost:8080/sse` (SSE). Both have the same tools, use the one that your client supports.
 
 ### Connecting with Claude Code
 
 ```bash
-claude mcp add --transport sse --scope user azerothcore http://localhost:8080/sse
+claude mcp add --transport http --scope user azerothcore http://localhost:8080/mcp
 ```
 
 With an `API_KEY`, add `--header "Authorization: Bearer <your_api_key>"` at the end.
+
+### Connecting with Codex
+
+```bash
+codex mcp add azerothcore --url http://localhost:8080/mcp
+```
 
 ### Connecting with Claude Desktop
 

@@ -25,7 +25,6 @@ A Model Context Protocol server that provides Claude with access to:
 
 import threading
 
-import anyio
 import uvicorn
 from mcp.server.mcpserver import MCPServer
 
@@ -60,7 +59,7 @@ register_all_tools(mcp)
 
 def print_startup_info():
     """Print server startup information."""
-    print(f"Starting AzerothCore MCP Server on http://{MCP_HOST}:{MCP_PORT}/sse")
+    print(f"Starting AzerothCore MCP Server on http://{MCP_HOST}:{MCP_PORT}/mcp and /sse")
     print()
 
     # Database status
@@ -134,24 +133,15 @@ def preload_spells() -> None:
         print(f"Spell.dbc not loaded: {e}")
 
 
-async def _run_with_auth() -> None:
-    """Run SSE server with API key middleware wrapping the Starlette app."""
-    starlette_app = mcp.sse_app(host=MCP_HOST)
-    protected_app = ApiKeyMiddleware(starlette_app, API_KEY)
-    config = uvicorn.Config(
-        protected_app,
-        host=MCP_HOST,
-        port=MCP_PORT,
-        log_level=LOG_LEVEL.lower(),
-    )
-    server = uvicorn.Server(config)
-    await server.serve()
+def create_app():
+    """Both transports in one server: some clients only know the older SSE, others only Streamable HTTP."""
+    # Without sessions a client does not notice a restart of the server
+    app = mcp.streamable_http_app(host=MCP_HOST, stateless_http=True)
+    app.router.routes.extend(mcp.sse_app(host=MCP_HOST).routes)
+    return ApiKeyMiddleware(app, API_KEY) if API_KEY else app
 
 
 if __name__ == "__main__":
     print_startup_info()
     threading.Thread(target=preload_spells, daemon=True).start()
-    if API_KEY:
-        anyio.run(_run_with_auth)
-    else:
-        mcp.run(transport="sse", host=MCP_HOST, port=MCP_PORT)
+    uvicorn.run(create_app(), host=MCP_HOST, port=MCP_PORT, log_level=LOG_LEVEL.lower())
