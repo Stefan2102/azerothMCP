@@ -23,6 +23,15 @@ def _lower_keira_names() -> dict[int, str]:
     return {spell_id: name.lower() for spell_id, name in keira_spell_names().items()}
 
 
+def _effects(row: dict) -> list[dict]:
+    """The effects up to the last used one, so that their position stays the effect number."""
+    effects = [{name: row[column][number] for name, column in EFFECT_COLUMNS.items()}
+               | {"SpellClassMask": row[f"EffectSpellClassMask{'ABC'[number]}"]} for number in range(3)]
+    while effects and not any(any(value) if isinstance(value, list) else value for value in effects[-1].values()):
+        effects.pop()
+    return effects
+
+
 def _describe(row: dict) -> dict:
     """The important values of a spell, with the names that the core uses."""
     return {
@@ -37,11 +46,7 @@ def _describe(row: dict) -> dict:
         "DurationIndex": row["DurationIndex"], "PowerType": row["PowerType"], "ManaCost": row["ManaCost"],
         "RangeIndex": row["RangeIndex"], "Speed": row["Speed"], "ModalNextSpell": row["ModalNextSpell"],
         "StackAmount": row["CumulativeAura"],
-        "Effects": [
-            {name: row[column][number] for name, column in EFFECT_COLUMNS.items()}
-            | {"SpellClassMask": row[f"EffectSpellClassMask{'ABC'[number]}"]}
-            for number in range(3)
-        ],
+        "Effects": _effects(row),
         "SpellFamilyName": row["SpellClassSet"], "SpellFamilyFlags": row["SpellClassMask"],
         "MaxAffectedTargets": row["MaxTargets"], "DmgClass": row["DefenseType"], "SchoolMask": row["SchoolMask"],
         "_decoded_ProcFlags": decode_proc_flags(row["ProcTypeMask"]),
@@ -80,7 +85,7 @@ def register_spell_tools(mcp):
 
     @mcp.tool()
     def get_spell(spell_id: int) -> str:
-        """Everything about one spell as the server uses it: effects, school, family, procs (with spell_proc settings and their issues) and the Keira3 name. get_dbc_row('Spell', id) has every raw column."""
+        """Everything about one spell as the server uses it: effects, school, family, procs (with spell_proc settings and their issues) and the Keira3 name. Empty effects at the end are left out. get_dbc_row('Spell', id) has every raw column."""
         try:
             result = {}
             row = None

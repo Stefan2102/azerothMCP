@@ -35,10 +35,10 @@ They use the spells as the server does: `Spell.dbc` together with the `spell_dbc
 - **explain_proc_flags** - Decode the proc bitmasks. Without a value it lists all flags and the fields of the table
 
 ### DBC Tools
-Read all 246 `.dbc` files of the 3.3.5a client from `DBC_PATH`, with column names. Rows in the `*_dbc` tables of the world database replace the rows of the files, as they do on the server. Turn all DBC tools off with `ENABLE_DBC_PARSER=false`.
+Read all 246 `.dbc` files of the 3.3.5a client from `DBC_PATH`, with column names. Rows in the `*_dbc` tables of the world database replace the rows of the files, as they do on the server. Lists end at their last value that is not 0 or empty. Turn all DBC tools off with `ENABLE_DBC_PARSER=false`.
 - **list_dbc_tables** - List the files, or the columns of one file
 - **get_dbc_row** - Get one row by ID, and what the database changed in it
-- **search_dbc** - Search by text and by column values, for example `MapID=571, MinLevel>=60`
+- **search_dbc** - Search by text and by column values, for example `MapID=571, MinLevel>=60`, or `ID=133|116|686` for several numbers at once
 
 The column definitions come from [GoDBC Editor](https://github.com/Stefan2102/godbc-editor).
 

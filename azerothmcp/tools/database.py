@@ -38,9 +38,10 @@ def register_database_tools(mcp):
             error = error_str
             # Provide helpful hint for unknown column errors
             if "Unknown column" in error_str:
-                # Try to extract table name from query
-                table_match = re.search(r'FROM\s+`?(\w+)`?', query, re.IGNORECASE)
-                table_hint = f" Use get_table_schema('{table_match.group(1)}') to see valid columns." if table_match else " Use get_table_schema() to check valid column names."
+                # The error does not name the table, so a query with several tables gets all of them
+                tables = dict.fromkeys(re.findall(r'\b(?:FROM|JOIN)\s+`?(\w+)`?', query, re.IGNORECASE))
+                calls = " or ".join(f"get_table_schema('{table}')" for table in tables) or "get_table_schema()"
+                table_hint = f" Use {calls} to see valid columns."
                 result = json.dumps({
                     "error": error_str,
                     "hint": f"Column name not found.{table_hint}"

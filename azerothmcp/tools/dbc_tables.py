@@ -30,10 +30,26 @@ def _parse_filter(dbc: DbcFile, text: str):
         if sign == "!=":
             return column, lambda parts: all(part.lower() != wanted for part in parts)
         return column, lambda parts: any(part.lower() == wanted for part in parts)
-    number = float(wanted) if column.type == "float" else int(wanted, 0)
+    numbers = {float(part) if column.type == "float" else int(part, 0) for part in wanted.split("|")}
     if sign == "!=":
-        return column, lambda parts: number not in parts
+        return column, lambda parts: numbers.isdisjoint(parts)
+    if sign == "=":
+        return column, lambda parts: not numbers.isdisjoint(parts)
+    if len(numbers) > 1:
+        raise ValueError(f"'{text}': a list of values works only with = and !=")
+    number = numbers.pop()
     return column, lambda parts: any(compare(part, number) for part in parts)
+
+
+def _short(row: dict) -> dict:
+    """The row without the empty values at the end of its lists. Most lists of a DBC file are only partly used."""
+    result = {}
+    for name, value in row.items():
+        if isinstance(value, list):
+            used = max((number for number, part in enumerate(value, 1) if part), default=0)
+            value = value[:used]
+        result[name] = value
+    return result
 
 
 def register_dbc_table_tools(mcp):
@@ -59,17 +75,20 @@ def register_dbc_table_tools(mcp):
 
     @mcp.tool()
     def get_dbc_row(table: str, row_id: int) -> str:
-        """Get one row of any DBC file by ID, as the server uses it (rows in the *_dbc database tables win)."""
+        """Get one row of any DBC file by ID, as the server uses it (rows in the *_dbc database tables win). Lists end at their last value that is not 0 or empty."""
         try:
             dbc = open_dbc(table)
             row = read_row(dbc, row_id)
-            return json.dumps({"table": dbc.name, **row} if row else {"error": f"{dbc.name} has no row {row_id}"})
+            if not row:
+                raise ValueError(f"{dbc.name} has no row {row_id}")
+            return json.dumps({"table": dbc.name} | {
+                name: _short(value) if isinstance(value, dict) else value for name, value in row.items()})
         except Exception as e:
             return json.dumps({"error": str(e)})
 
     @mcp.tool()
     def search_dbc(table: str, text: str = "", filters: str = "", columns: str = "", limit: int = 20) -> str:
-        """Search any DBC file, as the server uses it. text: part of any text column. filters: comma-separated, all must match, e.g. 'MapID=571, MinLevel>=60, Flags&0x10' (also != <= > <). columns: comma-separated columns to show."""
+        """Search any DBC file, as the server uses it. text: part of any text column. filters: comma-separated, all must match, e.g. 'MapID=571, MinLevel>=60, Flags&0x10' (also != <= > <). 'ID=133|116|686' finds any of several numbers. columns: comma-separated columns to show. Lists end at their last value that is not 0 or empty."""
         try:
             dbc = open_dbc(table)
             checks = [_parse_filter(dbc, part) for part in filters.split(",") if part.strip()]
@@ -112,9 +131,9 @@ def register_dbc_table_tools(mcp):
             for row_id in first:
                 row = dbc.row(row_id, shown)
                 if row_id in changes:
-                    rows.append({**show(shown, merge(shown, row, changes[row_id])), "_source": "database"})
+                    rows.append({**_short(show(shown, merge(shown, row, changes[row_id]))), "_source": "database"})
                 else:
-                    rows.append(show(shown, row))
+                    rows.append(_short(show(shown, row)))
             return json.dumps({"table": dbc.name, "count": len(found), "rows": rows})
         except Exception as e:
             return json.dumps({"error": str(e)})
